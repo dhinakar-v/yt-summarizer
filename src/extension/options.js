@@ -1,4 +1,4 @@
-import { canSpeak, clearLimits, LIMITS, loadSettings, saveSettings, SPEECH, SPEECH_USE, speechChoices } from "./settings.js";
+import { canSpeak, clearLimits, DEFAULTS, LIMITS, loadSettings, saveSettings, SPEECH, SPEECH_USE, speechChoices } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
 const MIN_CONTEXT = 32000; // leaves out speech, safety and other models that can't hold a transcript
@@ -113,7 +113,40 @@ const NO_USER_ACCESS = "This key can't read your credits. In ElevenLabs, set its
 function setStatus(id, text, kind = "") {
   $(id).textContent = text;
   $(id).className = `status ${kind}`;
+  showRow($(id));
 }
+
+/** Show lines of { text, kind } together, so that only the ones about a problem stand out. `brief` is for the closed row. */
+function setLines(id, lines, brief = "") {
+  $(id).replaceChildren(...lines.filter(({ text }) => text).flatMap(({ text, kind = "" }, i) =>
+    [i ? " " : "", Object.assign(document.createElement("span"), { className: `line ${kind}`, textContent: text })]));
+  const card = $(id).closest(".card");
+  if (card) card.dataset.brief = brief;
+  showRow($(id));
+}
+
+/** Each card's row says what is chosen and what is left, and repeats every problem inside, so that a closed card hides none. */
+function showRow(node) {
+  const card = node.closest(".card");
+  if (!card) return;
+  const chosen = [...card.querySelectorAll("select")].at(-1)?.selectedOptions[0]?.textContent; // the voice, if it has one
+  card.querySelector(".brief").textContent = [chosen, card.dataset.brief].filter(Boolean).join(" · ");
+  card.querySelector(".problem").textContent = [...card.querySelectorAll(".body .bad")].map((line) => line.textContent).join(" ");
+}
+
+/** Name each card's role, and put the ones in use first. `roles` is [[an id inside the card, its role]]. */
+function arrange(list, roles) {
+  const cards = roles.map(([id, role]) => {
+    const card = $(id).closest(".card");
+    card.querySelector(".role").textContent = role;
+    card.classList.toggle("unused", role === "Not in use");
+    return card;
+  });
+  if (cards.some((card, i) => $(list).children[i] !== card)) $(list).append(...cards);
+}
+
+const NO_KEY = "No API key";
+const flagKey = (provider) => setStatus(`${provider}Status`, `${PROVIDERS[provider].name} rejected this key.`, "bad");
 
 async function fillModels(provider, suffix) {
   const id = provider + suffix, select = $(id), status = `${id}Status`, { name, models, needsKeyToList } = PROVIDERS[provider];
@@ -134,21 +167,25 @@ async function fillModels(provider, suffix) {
     }));
     setStatus(status, listed ? "" : `${name} no longer lists this model. Pick another one.`, listed ? "" : "bad");
   } catch (e) {
+    if (isLatest() && needsKeyToList && rejected(e)) flagKey(provider);
     if (isLatest()) setStatus(status, rejected(e) ? `${name} rejected the saved key, so its models can't be listed.`
       : `Couldn't load the model list from ${name}. Reload this page to try again.`, "bad");
   }
 }
 
+const DEFAULT_VOICES = { [DEFAULTS.fishVoice]: "Sarah", [DEFAULTS.elevenlabsVoice]: "Sarah" };
+const voiceName = (id) => DEFAULT_VOICES[id] ? `${DEFAULT_VOICES[id]} (default)` : `Saved voice (${id})`;
+
 async function fillVoices(service) {
   const id = `${service}Voice`, select = $(id), status = `${id}Status`, { name, voices, needsKeyForVoices } = PROVIDERS[service];
   const isLatest = startLookup(id), settings = await loadSettings(), chosen = settings[id];
   if (!isLatest()) return;
-  select.replaceChildren(new Option(chosen, chosen));
+  select.replaceChildren(new Option(voiceName(chosen), chosen));
   if (needsKeyForVoices && !settings[`${service}Key`]) return setStatus(status, `Add a${/^[AEIOU]/.test(name) ? "n" : ""} ${name} key to see its voices.`);
   try {
     const found = await voices(settings), listed = found.some((v) => v.id === chosen);
     if (!isLatest()) return;
-    select.replaceChildren(...(listed ? [] : [new Option(chosen, chosen)]), ...found.map((v) => new Option(v.name, v.id)));
+    select.replaceChildren(...(listed ? [] : [new Option(voiceName(chosen), chosen)]), ...found.map((v) => new Option(v.name, v.id)));
     select.value = chosen;
     setStatus(status, listed ? "" : `${name} no longer lists this voice. Pick another one.`, listed ? "" : "bad");
   } catch (e) {
@@ -163,33 +200,33 @@ const clock = (time, zone) => new Date(time).toLocaleString([],
 const resetTime = (time) => clock(time, "shortOffset"); // such as "27 Dec, 5:30 am GMT+5:30"
 
 // Both providers' daily requests read the same way.
-const requestsLeft = ({ remaining, limit }, resets, note = "") =>
-  `${count(remaining)} of ${count(limit)} daily requests left${note}. Resets ${resetTime(resets)}.`;
+const requestsLeft = ({ remaining, limit }, resets, note = "") => ({ kind: remaining > 0 ? "" : "bad",
+  text: `${count(remaining)} of ${count(limit)} daily requests left${note}. Resets ${resetTime(resets)}.` });
 
 function groqLimits(suffix, limits) {
-  if (!limits) return { text: `Limits show here after Groq's next ${suffix === "AudioModel" ? "transcription" : "summary"}.` };
-  const { at, requests, tokensPerMinute, retrySeconds = 0 } = limits, parts = [], now = Date.now();
+  if (!limits) return { lines: [{ text: `Limits show here after Groq's next ${suffix === "AudioModel" ? "transcription" : "summary"}.` }] };
+  const { at, requests, tokensPerMinute, retrySeconds = 0 } = limits, lines = [], now = Date.now();
   const retry = at + retrySeconds * 1000, resets = at + (requests?.resetSeconds ?? 0) * 1000;
-  if (retry > now) parts.push(`Limit reached. Try again after ${resetTime(retry)}.`);
-  if (requests) parts.push(resets > now ? requestsLeft(requests, resets)
-    : `Limit of ${count(requests.limit)} daily requests. Last reset ${resetTime(resets)}.`);
-  if (tokensPerMinute) parts.push(`${count(tokensPerMinute)} tokens per minute.`);
-  if (requests && resets > now) parts.push(`Last checked ${clock(at)}.`);
-  const usedUp = retry > now || (requests?.remaining === 0 && resets > now);
-  return { text: parts.join(" "), kind: usedUp ? "bad" : "", link: !requests };
+  if (retry > now) lines.push({ text: `Limit reached. Try again after ${resetTime(retry)}.`, kind: "bad" });
+  if (requests) lines.push(resets > now ? requestsLeft(requests, resets)
+    : { text: `Limit of ${count(requests.limit)} daily requests. Last reset ${resetTime(resets)}.` });
+  if (tokensPerMinute) lines.push({ text: `${count(tokensPerMinute)} tokens per minute.` });
+  if (requests && resets > now) lines.push({ text: `Last checked ${clock(at)}.` });
+  const brief = requests && resets > now ? `${count(requests.remaining)} of ${count(requests.limit)} requests left` : "";
+  return { lines, brief, link: !requests };
 }
 
 async function showGroqLimits() {
   const settings = await loadSettings();
   for (const suffix of PROVIDERS.groq.suffixes) {
     if (!settings.groqKey) {
-      setStatus(`groq${suffix}Limits`, "");
+      setLines(`groq${suffix}Limits`, [], NO_KEY);
       continue;
     }
     const id = LIMITS + settings[`groq${suffix}`];
-    const { text, kind, link } = groqLimits(suffix, (await chrome.storage.local.get(id))[id]);
-    setStatus(`groq${suffix}Limits`, text, kind);
-    if (link) $(`groq${suffix}Limits`).append(text && " ", Object.assign(document.createElement("a"),
+    const { lines, brief, link } = groqLimits(suffix, (await chrome.storage.local.get(id))[id]);
+    setLines(`groq${suffix}Limits`, lines, brief);
+    if (link) $(`groq${suffix}Limits`).append(" ", Object.assign(document.createElement("a"),
       { href: "https://console.groq.com/settings/limits", target: "_blank", textContent: "See this model's limits on Groq" }));
   }
 }
@@ -199,80 +236,82 @@ const dollars = (n) => n.toLocaleString("en-US", { style: "currency", currency: 
 function openrouterLimits(model, { free_model_daily_requests: free, usage_daily, usage_monthly, limit, limit_remaining, limit_reset }) {
   if (/[:/]free$/.test(model)) {
     if (!free) return { text: "OpenRouter doesn't report a free request limit for this key." };
-    return { text: requestsLeft(free, new Date().setUTCHours(24, 0, 0, 0), ", shared by all free models"),
-      kind: free.remaining > 0 ? "" : "bad" };
+    return { ...requestsLeft(free, new Date().setUTCHours(24, 0, 0, 0), ", shared by all free models"),
+      brief: `${count(free.remaining)} of ${count(free.limit)} free requests left` };
   }
-  const spent = `This key spent ${dollars(usage_daily)} today and ${dollars(usage_monthly)} this month.`;
-  if (limit === null) return { text: spent };
-  return { text: `${spent} ${dollars(limit_remaining)} left of its ${dollars(limit)} ${limit_reset ? `${limit_reset} ` : ""}cap.`,
+  const brief = `${dollars(usage_daily)} spent today`, spent = `This key spent ${dollars(usage_daily)} today and ${dollars(usage_monthly)} this month.`;
+  if (limit === null) return { text: spent, brief };
+  return { brief, text: `${spent} ${dollars(limit_remaining)} left of its ${dollars(limit)} ${limit_reset ? `${limit_reset} ` : ""}cap.`,
     kind: limit_remaining > 0 ? "" : "bad" };
 }
 
 async function showOpenRouterLimits() {
   const isLatest = startLookup("openrouterLimits");
   const { openrouterKey: key } = await loadSettings(), { suffixes } = PROVIDERS.openrouter;
-  const show = (suffix, { text, kind }) => setStatus(`openrouter${suffix}Limits`, text, kind);
+  const show = (suffix, lines, brief) => setLines(`openrouter${suffix}Limits`, lines, brief);
   if (!isLatest()) return;
-  if (!key) return suffixes.forEach((suffix) => show(suffix, { text: "" }));
-  let lines;
+  if (!key) return suffixes.forEach((suffix) => show(suffix, [], NO_KEY));
+  let found;
   try {
     const { data } = await getJson(PROVIDERS.openrouter.testUrl, key);
     const settings = await loadSettings();
     const use = await speechUse("openrouter");
-    lines = suffixes.map((suffix) => {
+    found = suffixes.map((suffix) => {
       const line = openrouterLimits(settings[`openrouter${suffix}`], data);
-      return suffix === SPEECH_MODEL ? joinLimits(use.refusal, line, use.today) : line;
+      return { brief: line.brief, lines: suffix === SPEECH_MODEL ? [use.refusal, line, use.today] : [line] };
     });
   } catch (e) {
     const text = rejected(e) ? "OpenRouter rejected the saved key, so your usage can't be shown."
       : "Couldn't load your usage from OpenRouter. Reload this page to try again.";
-    lines = suffixes.map(() => ({ text, kind: "bad" }));
+    found = suffixes.map(() => ({ lines: [{ text, kind: "bad" }] }));
+    if (isLatest() && rejected(e)) flagKey("openrouter");
   }
   if (!isLatest()) return;
-  suffixes.forEach((suffix, i) => show(suffix, lines[i]));
+  suffixes.forEach((suffix, i) => show(suffix, found[i].lines, found[i].brief));
 }
-
-const joinLimits = (...lines) => ({ text: lines.map((l) => l.text).filter(Boolean).join(" "), kind: lines.some((l) => l.kind === "bad") ? "bad" : "" });
 
 /** What this browser recorded about a speech service: its refusals and what it made today. */
 async function speechUse(service) {
   const id = SPEECH_USE + service, saved = (await chrome.storage.local.get(id))[id];
   const isToday = saved?.day === new Date().toDateString(), { requests, characters } = isToday ? saved : { requests: 0, characters: 0 };
   const { refusedAt = 0, retrySeconds = 0 } = saved ?? {}, retry = refusedAt + retrySeconds * 1000;
+  const recordings = `${count(requests)} ${requests === 1 ? "recording" : "recordings"}`;
   return {
+    brief: `${recordings} today`,
     refusal: retry > Date.now() ? { text: `Limit reached. Try again after ${resetTime(retry)}.`, kind: "bad" }
       : new Date(refusedAt).toDateString() !== new Date().toDateString() ? { text: "" } : { text: `Last refused for its limit ${clock(refusedAt)}.` },
-    today: { text: `${count(requests)} ${requests === 1 ? "recording" : "recordings"} and ${count(characters)} characters today in this browser.` },
+    today: { text: `${recordings} and ${count(characters)} characters today in this browser.` },
   };
 }
 
 async function showFishLimits() {
-  const { fishKey } = await loadSettings(), { refusal, today } = await speechUse("fish");
-  const { text, kind } = joinLimits(refusal, today, { text: "Fish Audio doesn't publish a limit or a reset time for its free model." });
-  setStatus("fishSpeechModelLimits", fishKey ? text : "", kind);
+  const { fishKey } = await loadSettings(), { refusal, today, brief } = await speechUse("fish");
+  if (!fishKey) return setLines("fishSpeechModelLimits", [], NO_KEY);
+  setLines("fishSpeechModelLimits", [refusal, today, { text: "Fish Audio doesn't publish a limit or a reset time for its free model." }], brief);
 }
 
 async function showPhononUse() {
   const { today } = await speechUse("phonon");
-  setStatus("phononSpeechModelLimits", `No limit, since it runs on this PC. ${today.text}`);
+  setLines("phononSpeechModelLimits", [{ text: "No limit, since it runs on this PC." }, today], "No limit");
 }
 
 async function showElevenLabsLimits() {
   const isLatest = startLookup("elevenlabsLimits"), { elevenlabsKey: key } = await loadSettings();
-  const show = ({ text, kind }) => setStatus("elevenlabsSpeechModelLimits", text, kind);
+  const show = (lines, brief) => setLines("elevenlabsSpeechModelLimits", lines, brief);
   if (!isLatest()) return;
-  if (!key) return show({ text: "" });
+  if (!key) return show([], NO_KEY);
   let credits;
   try {
     const account = await getJson(PROVIDERS.elevenlabs.testUrl, key, PROVIDERS.elevenlabs.headers);
     const { character_count: used, character_limit: limit, next_character_count_reset_unix: resets } = account, left = Math.max(limit - used, 0);
-    credits = { text: `${count(left)} of ${count(limit)} credits left, and each character uses one.${resets ? ` Resets ${resetTime(resets * 1000)}.` : ""}`, kind: left > 0 ? "" : "bad" };
+    credits = { brief: `${count(left)} of ${count(limit)} credits left`, text: `${count(left)} of ${count(limit)} credits left, and each character uses one.${resets ? ` Resets ${resetTime(resets * 1000)}.` : ""}`, kind: left > 0 ? "" : "bad" };
   } catch (e) {
+    if (isLatest() && rejected(e)) flagKey("elevenlabs");
     credits = { kind: "bad", text: e.lacksPermission ? NO_USER_ACCESS : rejected(e) ? "ElevenLabs rejected the saved key, so your usage can't be shown."
       : "Couldn't load your usage from ElevenLabs. Reload this page to try again." };
   }
   const { refusal, today } = await speechUse("elevenlabs");
-  if (isLatest()) show(joinLimits(refusal, credits, today));
+  if (isLatest()) show([refusal, credits, today], credits.brief);
 }
 
 /** Who reads summaries aloud. Only the primary does, unless it fails. */
@@ -281,14 +320,16 @@ async function showListen() {
   $("listenPrimary").value = first;
   $("listenFallback").value = second;
   for (const option of $("listenFallback").options) option.disabled = option.value === first;
-  for (const [service, name] of Object.entries(SPEECH)) {
-    const role = service === first ? "primary" : service === second ? "fallback" : "not used";
-    document.querySelector(`label[for=${service}SpeechModel]`).textContent = `${name} model (${role})`;
-  }
-  const missing = speechChoices(settings).filter((choice) => !canSpeak(choice)).map(({ service }) => SPEECH[service]);
-  const roles = `${SPEECH[first]} reads your summaries. ${second === "none" ? "There is no fallback."
+  const roles = { [first]: "Primary", ...(second !== "none" && { [second]: "Fallback" }) };
+  const others = Object.keys(SPEECH).filter((service) => !roles[service]);
+  arrange("listenCards", [...Object.keys(roles), ...others].map((service) => [`${service}SpeechModel`, roles[service] ?? "Not in use"]));
+  const choices = speechChoices(settings), missing = choices.filter((choice) => !canSpeak(choice)).map(({ service }) => SPEECH[service]);
+  const plan = `${SPEECH[first]} reads your summaries. ${second === "none" ? "There is no fallback."
     : `If it fails or hits a limit, ${SPEECH[second]} reads the whole summary instead.`}`;
-  setStatus("listenStatus", missing.length ? `${roles} Add a key above for ${missing.join(" and ")}.` : roles, missing.length ? "bad" : "");
+  const advice = !missing.length ? { text: "" }
+    : missing.length === choices.length ? { text: `To listen, add a key above for ${missing.join(" or ")}, or choose Phonon, which needs none.` }
+    : { text: `${missing[0]} has no key. Add one above.`, kind: "bad" };
+  setLines("listenStatus", [{ text: plan }, advice]);
 }
 
 async function pickPrimary() {
@@ -299,15 +340,14 @@ async function pickPrimary() {
 async function showFallback(job) {
   const settings = await loadSettings(), first = $(`${job}Primary`).value, second = first === "groq" ? "openrouter" : "groq";
   const [main, other] = [first, second].map((p) => PROVIDERS[p].name);
-  for (const [provider, role] of [[first, "primary"], [second, "fallback"]]) {
-    document.querySelector(`label[for=${provider}${JOBS[job]}]`).textContent = `${PROVIDERS[provider].name} model (${role})`;
-  }
+  arrange(`${job}Cards`, [[first + JOBS[job], "Primary"], [second + JOBS[job], "Fallback"]]);
   const hasMain = Boolean(settings[`${first}Key`]), hasOther = Boolean(settings[`${second}Key`]);
   const text = hasMain && hasOther ? `If it fails or hits a limit, ${other} is used instead.`
     : hasMain ? `No fallback yet. Add your ${other} key above to have one.`
     : hasOther ? `${main} has no key, so ${other} does this job.`
-    : "Add an API key above first.";
-  setStatus(`${job}Fallback`, text, hasMain || hasOther ? "" : "bad");
+    : "Add a Groq or OpenRouter key above to start. One is enough.";
+  setStatus(`${job}Fallback`, text);
+  $("start").hidden = hasMain || hasOther;
 }
 
 async function testKey(provider) {
@@ -335,6 +375,8 @@ function showKey(provider, key) {
   field.querySelector(".saved").hidden = !key;
   field.querySelector(".masked").textContent = key ? mask(key) : "";
   $(`${provider}Key`).value = "";
+  field.dataset.brief = key ? mask(key) : NO_KEY;
+  showRow(field);
 }
 
 async function setKey(provider, key) {
@@ -347,7 +389,15 @@ async function setKey(provider, key) {
   Object.keys(JOBS).forEach(showFallback);
 }
 
+for (const field of document.querySelectorAll("select, .card input")) {
+  const name = field.id.replace(/Key$/, "");
+  const lines = [`${name}Status`, `${name}Limits`, `${name.replace("Primary", "Fallback")}`].filter((id) => $(id)?.matches(".status"));
+  field.setAttribute("aria-describedby", (lines.length ? lines : ["listenStatus"]).join(" "));
+}
 const settings = await loadSettings();
+for (const provider of ["groq", "openrouter"]) {
+  document.querySelector(`.key[data-provider=${provider}]`).open = !settings.groqKey && !settings.openrouterKey;
+}
 for (const [provider, { name }] of Object.entries(PROVIDERS)) {
   const field = document.querySelector(`.key[data-provider=${provider}]`);
   if (!field) continue;
@@ -375,7 +425,12 @@ for (const job of Object.keys(JOBS)) {
 }
 showListen();
 $("listenPrimary").addEventListener("change", pickPrimary);
-for (const select of document.querySelectorAll("select:not(#listenPrimary)")) select.addEventListener("change", () => saveSettings({ [select.id]: select.value }));
+for (const select of document.querySelectorAll("select:not(#listenPrimary)")) {
+  select.addEventListener("change", () => {
+    showRow(select);
+    saveSettings({ [select.id]: select.value });
+  });
+}
 showGroqLimits();
 showOpenRouterLimits();
 showFishLimits();

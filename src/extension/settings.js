@@ -1,6 +1,6 @@
 // The one place that knows what is configurable. Stored in chrome.storage.local, in this browser profile only.
 // Each job has a primary provider, "groq" or "openrouter". The other one is its fallback.
-const DEFAULTS = {
+export const DEFAULTS = {
   language: "English",
   source: "audio", // "audio" | "captions"
   groqKey: "",

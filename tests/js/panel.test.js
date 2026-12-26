@@ -39,6 +39,17 @@ test("without a key it asks for one, after looking for a saved summary", async (
   expect(chrome.runtime.openOptionsPage).toHaveBeenCalled();
 });
 
+test("the transcript toggle says what each side does", async () => {
+  await open({});
+  const group = document.querySelector("[role=radiogroup]"), [audio, captions] = group.querySelectorAll("input");
+  expect(document.getElementById(group.getAttribute("aria-labelledby")).textContent).toBe("Transcript from");
+  expect([audio.checked, captions.checked]).toEqual([true, false]);
+  expect(document.getElementById("source-hint").textContent).toBe("Works for videos up to 30 minutes. Longer ones use captions.");
+  captions.click();
+  expect(document.getElementById("source-hint").textContent).toBe("Uses YouTube's captions, for videos of any length.");
+  expect(chrome.storage.local.data.source).toBe("captions");
+});
+
 test("the picked language and source are used and remembered", async () => {
   await open();
   await shows("Summary in");

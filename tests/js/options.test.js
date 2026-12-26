@@ -25,6 +25,9 @@ const $ = (id) => document.getElementById(id);
 const field = (provider) => document.querySelector(`.key[data-provider=${provider}]`);
 const optionsOf = (id) => [...$(id).querySelectorAll("optgroup")].map((g) => [g.label, [...g.children].map((o) => o.value)]);
 const says = (id, text) => vi.waitFor(() => expect($(id).textContent).toContain(text));
+const card = (id) => $(id).closest(".card");
+const row = (id, part) => card(id).querySelector(`summary .${part}`).textContent; // what shows while it is closed
+const problem = (id) => row(id, "problem");
 const today = (hours, minutes) => new Date(2026, 11, 26, hours, minutes).getTime();
 const at = (time) => vi.useFakeTimers({ toFake: ["Date"], now: time });
 const GPT = "groqLimits:openai/gpt-oss-120b", WHISPER = "groqLimits:whisper-large-v3";
@@ -51,7 +54,7 @@ test("without keys it asks for them and lists only what is public", async () => 
   await open();
   expect(field("groq").querySelector(".add").hidden).toBe(false);
   expect($("groqModelStatus").textContent).toBe("Add a Groq key to see its other models.");
-  expect($("audioFallback").textContent).toBe("Add an API key above first.");
+  expect($("audioFallback").textContent).toBe("Add a Groq or OpenRouter key above to start. One is enough.");
   expect(fetch).not.toHaveBeenCalledWith(GROQ, expect.anything());
   expect(optionsOf("openrouterModel")).toEqual([["Free", ["openrouter/free"]], ["Paid", ["z/paid"]]]);
 });
@@ -117,7 +120,8 @@ test("changing the primary provider saves it and swaps the roles", async () => {
   select.value = "openrouter";
   select.dispatchEvent(new Event("change"));
   await says("summaryFallback", "OpenRouter has no key, so Groq does this job.");
-  expect(document.querySelector("label[for=openrouterModel]").textContent).toBe("OpenRouter model (primary)");
+  expect([row("openrouterModel", "role"), row("groqModel", "role")]).toEqual(["Primary", "Fallback"]);
+  expect([...$("summaryCards").children]).toEqual([card("openrouterModel"), card("groqModel")]);
   expect(chrome.storage.local.data.summaryPrimary).toBe("openrouter");
 });
 
@@ -148,12 +152,12 @@ test("a Groq refusal shows when to try again until that time, and links to the l
   await open(local);
   await says("groqAudioModelLimits", "Limit reached. Try again after ");
   expect($("groqAudioModelLimits").textContent).toMatch(/after .*26.*9:10.*GMT/);
-  expect($("groqAudioModelLimits").className).toContain("bad");
+  expect(problem("groqAudioModelLimits")).not.toBe("");
   at(today(9, 11));
   await open(local);
   await says("groqAudioModelLimits", "See this model's limits on Groq");
   expect($("groqAudioModelLimits").textContent).not.toContain("Limit reached");
-  expect($("groqAudioModelLimits").className).not.toContain("bad");
+  expect(problem("groqAudioModelLimits")).toBe("");
   expect($("groqAudioModelLimits").querySelector("a").href).toBe("https://console.groq.com/settings/limits");
 });
 
@@ -216,13 +220,13 @@ test("a paid OpenRouter model shows what the key spent, and its cap when it has 
   await says("openrouterModelLimits", "$1.60 left of its $5.00 monthly cap.");
   await open(paidModels, {}, { data: { ...USAGE, limit: 5, limit_remaining: 0, limit_reset: null } });
   await says("openrouterModelLimits", "$0.00 left of its $5.00 cap.");
-  expect($("openrouterModelLimits").className).toContain("bad");
+  expect(problem("openrouterModelLimits")).not.toBe("");
 });
 
 test("used-up free requests stand out, and a missing count is explained", async () => {
   await open({ openrouterKey: "o" }, {}, { data: { ...USAGE, free_model_daily_requests: { used: 50, limit: 50, remaining: 0 } } });
   await says("openrouterModelLimits", "0 of 50 daily requests left");
-  expect($("openrouterModelLimits").className).toContain("bad");
+  expect(problem("openrouterModelLimits")).not.toBe("");
   await open({ openrouterKey: "o" }, {}, { data: { ...USAGE, free_model_daily_requests: null } });
   await says("openrouterModelLimits", "OpenRouter doesn't report a free request limit for this key.");
 });
@@ -280,11 +284,11 @@ test("used-up Groq requests stand out until they reset", async () => {
   at(today(9, 4));
   await open(local);
   await says("groqModelLimits", "0 of 1,000 daily requests left");
-  expect($("groqModelLimits").className).toContain("bad");
+  expect(problem("groqModelLimits")).not.toBe("");
   at(today(9, 6));
   await open(local);
   await says("groqModelLimits", "Last reset");
-  expect($("groqModelLimits").className).not.toContain("bad");
+  expect(problem("groqModelLimits")).toBe("");
 });
 
 test("times use am and pm whatever the browser's language prefers", async () => {
@@ -299,19 +303,19 @@ test("times use am and pm whatever the browser's language prefers", async () => 
 
 const VOICE_KEYS = { fishKey: "fish-key", elevenlabsKey: "eleven-key", openrouterKey: "or-key" };
 const choicesOf = (id) => [...$(id).options].map((o) => [o.value, o.disabled]);
-const label = (id) => document.querySelector(`label[for=${id}]`).textContent;
 
 test("any of the services can be the primary or the fallback, and picking the fallback as primary swaps them", async () => {
   await open({ ...VOICE_KEYS, listenFallback: "elevenlabs" });
   expect(choicesOf("listenPrimary").map(([id]) => id)).toEqual(["fish", "elevenlabs", "openrouter", "phonon"]);
   expect(choicesOf("listenFallback")).toEqual([["none", false], ["fish", true], ["elevenlabs", false], ["openrouter", false], ["phonon", false]]);
   await says("listenStatus", "Fish Audio reads your summaries. If it fails or hits a limit, ElevenLabs reads the whole summary instead.");
-  expect([label("fishSpeechModel"), label("elevenlabsSpeechModel"), label("openrouterSpeechModel")])
-    .toEqual(["Fish Audio model (primary)", "ElevenLabs model (fallback)", "OpenRouter model (not used)"]);
+  const rows = () => [...$("listenCards").children].map((c) => [c.querySelector(".name").textContent, c.querySelector(".role").textContent]);
+  expect(rows()).toEqual([["Fish Audio", "Primary"], ["ElevenLabs", "Fallback"], ["OpenRouter", "Not in use"], ["Phonon", "Not in use"]]);
   pick("listenPrimary", "elevenlabs");
   await says("listenStatus", "ElevenLabs reads your summaries. If it fails or hits a limit, Fish Audio");
   expect(chrome.storage.local.data).toMatchObject({ listenPrimary: "elevenlabs", listenFallback: "fish" });
   expect($("listenFallback").value).toBe("fish");
+  expect(rows().slice(0, 2)).toEqual([["ElevenLabs", "Primary"], ["Fish Audio", "Fallback"]]);
   pick("listenPrimary", "openrouter");
   await says("listenStatus", "OpenRouter reads your summaries. If it fails or hits a limit, Fish Audio");
   pick("listenFallback", "none");
@@ -336,10 +340,10 @@ test("Phonon needs no key, lists its voices and shows what it made on this PC", 
 
 test("chosen voice services without a key are pointed out until one is added", async () => {
   await open({ listenFallback: "elevenlabs" });
-  await says("listenStatus", "Add a key above for Fish Audio and ElevenLabs.");
-  expect($("listenStatus").className).toContain("bad");
+  await says("listenStatus", "To listen, add a key above for Fish Audio or ElevenLabs, or choose Phonon, which needs none.");
   saveKey("fish", "sk-fish-abcdefghijklmnop1234");
-  await says("listenStatus", "Add a key above for ElevenLabs.");
+  await says("listenStatus", "ElevenLabs has no key. Add one above.");
+  expect($("listenStatus").querySelector(".bad").textContent).toBe("ElevenLabs has no key. Add one above.");
   expect(field("fish").querySelector(".masked").textContent).toBe("sk-fish-••••••••1234");
   await says("fishStatus", "Fish Audio accepted this key.");
 });
@@ -402,14 +406,14 @@ test("a voice service's refusal shows when to try again, and used-up credits sta
   await open(local, { [`${ELEVEN}/user/subscription`]: { status: 200, body: { character_count: 10000, character_limit: 10000, next_character_count_reset_unix: RESETS / 1000 } } });
   await says("fishSpeechModelLimits", "Limit reached. Try again after ");
   expect($("fishSpeechModelLimits").textContent).toMatch(/after .*9:05/);
-  expect($("fishSpeechModelLimits").className).toContain("bad");
+  expect(problem("fishSpeechModelLimits")).not.toBe("");
   await says("elevenlabsSpeechModelLimits", "0 of 10,000 credits left");
-  expect($("elevenlabsSpeechModelLimits").className).toContain("bad");
+  expect(problem("elevenlabsSpeechModelLimits")).not.toBe("");
   at(today(9, 6));
   await open(local, { [`${ELEVEN}/user/subscription`]: "offline" });
   await says("fishSpeechModelLimits", "Last refused for its limit ");
   expect($("fishSpeechModelLimits").textContent).toContain("1 recording and 5 characters today");
-  expect($("fishSpeechModelLimits").className).not.toContain("bad");
+  expect(problem("fishSpeechModelLimits")).toBe("");
   await says("elevenlabsSpeechModelLimits", "Couldn't load your usage from ElevenLabs. Reload this page to try again.");
 });
 
@@ -488,4 +492,57 @@ test.each([
   field("fish").querySelector(".test").click();
   await says("fishStatus", text);
   expect($("fishStatus").classList).toContain(kind);
+});
+
+test("with no keys, the page says where to start and opens the two keys that can", async () => {
+  await open();
+  expect($("start").hidden).toBe(false);
+  expect([...document.querySelectorAll("details[open]")].map((d) => d.dataset.provider)).toEqual(["groq", "openrouter"]);
+  // Nothing has gone wrong yet. The fake model list just lacks the default transcription model.
+  expect([...document.querySelectorAll(".bad")].map((line) => line.id)).toEqual(["openrouterAudioModelStatus"]);
+  saveKey("openrouter", "o");
+  await vi.waitFor(() => expect($("start").hidden).toBe(true));
+});
+
+test("closed rows show the choice, what is left and the key", async () => {
+  at(today(9, 4));
+  await open({ ...VOICE_KEYS, groqKey: "gsk_1234567890123456", [GPT]: { at: today(9, 2), requests: { limit: 1000, remaining: 988, resetSeconds: 180 } } }, {}, { data: USAGE });
+  expect(document.querySelectorAll("details[open]")).toHaveLength(0);
+  await vi.waitFor(() => expect(row("elevenlabsVoice", "brief")).toBe("Sarah - Mature · 9,526 of 10,000 credits left"));
+  expect(row("groqModel", "brief")).toBe("openai/gpt-oss-120b · 988 of 1,000 requests left");
+  expect(row("openrouterVoice", "brief")).toBe("Nadine · 38 of 50 free requests left");
+  expect(row("fishVoice", "brief")).toBe("Sarah (female, young, soft) · 0 recordings today");
+  expect(row("phononVoice", "brief")).toBe("Maeve (British, female) · No limit");
+  expect(row("groqKey", "brief")).toBe("gsk_••••••••3456");
+  pick("phononVoice", "Hugh");
+  await vi.waitFor(() => expect(row("phononVoice", "brief")).toBe("Hugh (British, male) · No limit"));
+});
+
+test("a problem shows on the closed row, without its ordinary details", async () => {
+  at(today(9, 4));
+  const day = new Date().toDateString();
+  await open({ ...VOICE_KEYS, "speechUsage:fish": { day, requests: 1, characters: 5, refusedAt: today(9, 3), retrySeconds: 120 } });
+  await vi.waitFor(() => expect(problem("fishVoice")).toMatch(/^Limit reached\. Try again after .*GMT\S*\.$/));
+});
+
+test("a rejected key is pointed out on the key itself", async () => {
+  await open({ groqKey: "g", openrouterKey: "o", elevenlabsKey: "e" }, { [GROQ]: 401, [`${OPENROUTER}/key`]: 401, [`${ELEVEN}/user/subscription`]: 401 });
+  for (const [id, name] of [["groqKey", "Groq"], ["openrouterKey", "OpenRouter"], ["elevenlabsKey", "ElevenLabs"]]) {
+    await vi.waitFor(() => expect(problem(id)).toBe(`${name} rejected this key.`));
+  }
+});
+
+test("a default voice has a name before its list can be read", async () => {
+  await open({ elevenlabsVoice: "other-id" });
+  expect($("fishVoice").selectedOptions[0].textContent).toBe("Sarah (default)");
+  expect($("elevenlabsVoice").selectedOptions[0].textContent).toBe("Saved voice (other-id)");
+  expect(row("fishVoice", "brief")).toBe("Sarah (default) · No API key");
+});
+
+test("every setting is described by its status lines", async () => {
+  await open();
+  for (const field of document.querySelectorAll("select, .card input")) {
+    const lines = field.getAttribute("aria-describedby").split(" ");
+    expect(lines.map($)).not.toContain(null);
+  }
 });

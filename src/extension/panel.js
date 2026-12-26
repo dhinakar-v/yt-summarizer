@@ -51,10 +51,22 @@ function languagePicker(selected) {
   return { select, label: el("label", {}, "Summary in", select) };
 }
 
+const SOURCE_HINTS = {
+  audio: "Works for videos up to 30 minutes. Longer ones use captions.",
+  captions: "Uses YouTube's captions, for videos of any length.",
+};
+
 function sourcePicker(selected) {
   const choice = (value, text) => el("label", {},
-    el("input", { type: "radio", name: "source", value, checked: value === selected, onchange: () => saveSettings({ source: value }) }), text);
-  return el("fieldset", {}, el("legend", { textContent: "Transcript from" }), choice("audio", "Audio"), choice("captions", "Captions"));
+    el("input", { type: "radio", name: "source", value, checked: value === selected, onchange: () => {
+      document.getElementById("source-hint").textContent = SOURCE_HINTS[value];
+      saveSettings({ source: value });
+    } }), text);
+  const label = el("span", { id: "source-label", textContent: "Transcript from" });
+  const group = el("div", { className: "choice" }, label, el("span", { className: "toggle" }, choice("audio", "Audio"), choice("captions", "Captions")));
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-labelledby", label.id);
+  return group;
 }
 
 const link = (textContent, onclick) => el("button", { className: "link", textContent, onclick });
@@ -92,7 +104,7 @@ function readyView({ id, tab, settings }) {
   const sources = sourcePicker(settings.source);
   return [
     sources,
-    el("p", { className: "mut small", textContent: "Audio works for videos up to 30 minutes. Longer ones use captions." }),
+    el("p", { id: "source-hint", className: "mut small hint", textContent: SOURCE_HINTS[settings.source] }),
     label,
     button("Summarize this video", () =>
       start(id, { url: tab.url, language: select.value, source: sources.querySelector(":checked").value })),
