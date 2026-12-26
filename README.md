@@ -1,25 +1,54 @@
 # YT Summarize
 
-A Brave side panel that summarizes the YouTube video you're watching. The transcript comes from the audio or from YouTube's captions. Groq and OpenRouter models do the transcribing and write the summary. Nothing runs in the background: Brave starts a small helper for each job, and it exits when the job ends.
+Summarize the YouTube video you're watching, in a browser side panel, while it keeps playing.
 
-## Set up
+YT Summarize is a Brave extension with a small local helper for Windows. It uses your own [Groq](https://console.groq.com) or [OpenRouter](https://openrouter.ai) API key, and both services have free models.
 
-You need `uv` and Node.js.
+## Features
 
-1. In PowerShell, in this folder, run `powershell -ExecutionPolicy Bypass -File install.ps1`.
-2. Open `brave://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose the `extension` folder.
-3. Open the side panel on a video, select **Settings**, and add your API keys. Brave stores them unencrypted in your profile.
+- A short overview, key takeaways and a section-by-section breakdown, with timestamps that jump to that point in the video.
+- Transcripts from the audio or from YouTube's captions, your choice for each video.
+- Summaries in English, Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati or Punjabi.
+- Groq or OpenRouter as the primary provider for each job, with the other as an automatic fallback.
+- The last 50 summaries saved on your PC, so a video isn't summarized again unless you ask.
+- Nothing running in the background. The browser starts the helper when it's needed, and it exits when it's done.
 
-## How it chooses
+## Requirements
 
-Transcription and summary each have a primary provider, Groq or OpenRouter, which you set in **Settings** along with the models. The other provider is the fallback, and needs its own API key.
+- Windows and [Brave](https://brave.com). It has only been tested in Brave on Windows 11.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs the Python packages for you.
+- [Node.js](https://nodejs.org), which yt-dlp uses to read YouTube pages.
+- An API key from [Groq](https://console.groq.com/keys) or [OpenRouter](https://openrouter.ai/settings/keys). With both, each can be the other's fallback.
+
+## Install
+
+1. Download or clone this repository into a folder you'll keep.
+2. In that folder, register the helper from PowerShell:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File install.ps1
+   ```
+
+3. Open `brave://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose the `extension` folder.
+4. Select the extension's toolbar icon on a YouTube video, then **Add an API key**.
+
+If you move the folder, run `install.ps1` again and reload the extension from its new location.
+
+## Audio or captions
 
 | You pick | What happens |
 |---|---|
 | Audio | The primary provider transcribes it, then the fallback, then YouTube's captions. Videos over 30 minutes go straight to captions. |
 | Captions | YouTube's captions, with no length limit. If there are none, you can switch to audio or paste a transcript. |
 
-The panel says when a fallback was used, and why.
+The panel says when a fallback was used, and why. Free models have their own rate limits, and free OpenRouter models can be busy.
+
+## Privacy
+
+- API keys are stored unencrypted in your browser profile, and each is sent only to its own provider.
+- The audio goes to the provider that transcribes it, and the transcript goes to the provider that summarizes it.
+- Summaries, pages and transcripts are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them.
+- There is no analytics and no server of its own.
 
 ## Change the summary format
 
@@ -27,9 +56,23 @@ Edit `helper/summary_rules.md`. It applies to every model from the next summary 
 
 ## Troubleshooting
 
-- **Downloads stop working:** YouTube changes often. Rerun `install.ps1` to update yt-dlp.
-- **An old summary is gone:** the newest 50 videos are kept in `%TEMP%\yt-summarize`, and nowhere else. Clearing the temp folder removes them.
+- **Downloads stop working:** YouTube changes often. Run `install.ps1` again to update yt-dlp.
+- **"The helper isn't installed":** run `install.ps1`, then try again.
 
-## Tests
+## Uninstall
 
-`uv run --with pytest pytest helper`
+Run `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`, then remove the extension on `brave://extensions`.
+
+## Development
+
+| Path | What it holds |
+|---|---|
+| `extension/` | The side panel, settings page and background script. There is no build step. |
+| `helper/host.py` | The native messaging helper: download, transcribe, summarize, save |
+| `helper/summary_rules.md` | The summary format |
+
+Run the tests with `uv run --with pytest pytest helper`.
+
+## License
+
+[MIT](LICENSE)
