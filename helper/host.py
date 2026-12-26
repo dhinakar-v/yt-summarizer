@@ -10,11 +10,13 @@ Out: {type: "progress", step, source?}, then {type: "done", video, summary, sour
 """
 import html
 import json
+import os
 import re
 import shutil
 import struct
 import sys
 import tempfile
+import threading
 import webbrowser
 from pathlib import Path
 
@@ -413,6 +415,13 @@ def open_page(vid):
     webbrowser.open(page.as_uri())
 
 
+def exit_when_cancelled():
+    """Brave closes stdin when the panel cancels the job or the browser quits."""
+    while os.read(0, 1024):
+        pass
+    os._exit(0)
+
+
 def main():
     # Native messaging owns stdout, so send stray library prints to stderr.
     pipe, sys.stdout = sys.stdout.buffer, sys.stderr
@@ -424,6 +433,8 @@ def main():
 
     size = struct.unpack("=I", sys.stdin.buffer.read(4))[0]
     request = json.loads(sys.stdin.buffer.read(size))
+    if request["type"] == "summarize":
+        threading.Thread(target=exit_when_cancelled, daemon=True).start()
     try:
         if request["type"] == "open":
             open_page(request["id"])

@@ -3,7 +3,8 @@ import { loadSettings, saveSettings } from "./settings.js";
 const $ = (id) => document.getElementById(id);
 const MIN_CONTEXT = 32000; // leaves out speech, safety and other models that can't hold a transcript
 
-const suffixes = ["AudioModel", "Model"];
+const JOBS = { audio: "AudioModel", summary: "Model" }; // job -> the setting that holds its model
+const suffixes = Object.values(JOBS);
 const byId = (models) => models.map((m) => m.id).sort();
 const isFree = (m) => Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0;
 const freeFirst = (models) => ({ Free: byId(models.filter(isFree)), Paid: byId(models.filter((m) => !isFree(m))) });
@@ -40,6 +41,8 @@ async function getJson(url, key) {
   return reply.json();
 }
 
+const rejected = (error) => [401, 403].includes(error.status);
+
 function setStatus(id, text, kind = "") {
   $(id).textContent = text;
   $(id).className = `status ${kind}`;
@@ -60,14 +63,24 @@ async function fillModels(provider, suffix) {
       return group;
     }));
     setStatus(status, listed ? "" : `${name} no longer lists this model. Pick another one.`, listed ? "" : "bad");
-  } catch {
-    setStatus(status, `Couldn't load the model list from ${name}.`, "bad");
+  } catch (e) {
+    setStatus(status, rejected(e) ? `${name} rejected the saved key, so its models can't be listed.`
+      : `Couldn't load the model list from ${name}. Reload this page to try again.`, "bad");
   }
 }
 
-function showFallback(job) {
-  const other = $(`${job}Primary`).value === "groq" ? "openrouter" : "groq";
-  setStatus(`${job}Fallback`, `If it fails or hits a limit, ${PROVIDERS[other].name} is used instead.`);
+async function showFallback(job) {
+  const settings = await loadSettings(), first = $(`${job}Primary`).value, second = first === "groq" ? "openrouter" : "groq";
+  const [main, other] = [first, second].map((p) => PROVIDERS[p].name);
+  for (const [provider, role] of [[first, "primary"], [second, "fallback"]]) {
+    document.querySelector(`label[for=${provider}${JOBS[job]}]`).textContent = `${PROVIDERS[provider].name} model (${role})`;
+  }
+  const hasMain = Boolean(settings[`${first}Key`]), hasOther = Boolean(settings[`${second}Key`]);
+  const text = hasMain && hasOther ? `If it fails or hits a limit, ${other} is used instead.`
+    : hasMain ? `No fallback yet. Add your ${other} key above to have one.`
+    : hasOther ? `${main} has no key, so ${other} does this job.`
+    : "Add an API key above first.";
+  setStatus(`${job}Fallback`, text, hasMain || hasOther ? "" : "bad");
 }
 
 async function testKey(provider) {
@@ -77,7 +90,7 @@ async function testKey(provider) {
     await getJson(testUrl, (await loadSettings())[`${provider}Key`]);
     setStatus(status, `${name} accepted this key.`, "good");
   } catch (e) {
-    setStatus(status, [401, 403].includes(e.status) ? `${name} rejected this key.` : `Couldn't check with ${name}. ${e.message}`, "bad");
+    setStatus(status, rejected(e) ? `${name} rejected this key.` : `Couldn't check with ${name}. ${e.message}`, "bad");
   }
 }
 
@@ -99,6 +112,7 @@ async function setKey(provider, key) {
   await saveSettings({ [`${provider}Key`]: key });
   showKey(provider, key);
   if (PROVIDERS[provider].needsKeyToList) suffixes.forEach((suffix) => fillModels(provider, suffix));
+  Object.keys(JOBS).forEach(showFallback);
 }
 
 const settings = await loadSettings();
@@ -110,16 +124,18 @@ for (const [provider, { name }] of Object.entries(PROVIDERS)) {
     const key = $(`${provider}Key`).value.trim();
     if (!key) return setStatus(`${provider}Status`, "Paste a key first.", "bad");
     await setKey(provider, key);
+    field.querySelector(".test").focus();
     testKey(provider);
   });
   field.querySelector(".test").addEventListener("click", () => testKey(provider));
   field.querySelector(".delete").addEventListener("click", async () => {
     if (!confirm(`Delete the ${name} key from this extension? It stays active in your ${name} account.`)) return;
     await setKey(provider, "");
+    $(`${provider}Key`).focus();
     setStatus(`${provider}Status`, "Key deleted.");
   });
 }
-for (const job of ["audio", "summary"]) {
+for (const job of Object.keys(JOBS)) {
   $(`${job}Primary`).value = settings[`${job}Primary`];
   $(`${job}Primary`).addEventListener("change", () => showFallback(job));
   showFallback(job);
