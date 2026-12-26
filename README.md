@@ -22,8 +22,8 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 
 ## Install
 
-1. Download or clone this repository into a folder you'll keep.
-2. In that folder, register the helper from PowerShell:
+1. Download the zip from the [latest release](https://github.com/dhinakar-v/yt-summarizer/releases/latest) and extract it into a folder you'll keep.
+2. In that folder, the one with `install.ps1`, register the helper from PowerShell:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File install.ps1
@@ -32,7 +32,11 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 3. Open `brave://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose the `extension` folder.
 4. Select the extension's toolbar icon on a YouTube video, then **Add an API key**.
 
-If you move the folder, run `install.ps1` again and reload the extension from its new location.
+If you move the folder, run `install.ps1` again and load the extension from its new location.
+
+To run from a clone of this repository instead, do the same steps inside its `src` folder.
+
+**Updating from an older copy:** the files in the repository moved into `src`. Run `install.ps1` from the new location, then load the new `extension` folder without removing the old extension first. Removing it deletes your saved API keys.
 
 ## Audio or captions
 
@@ -65,13 +69,42 @@ Run `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`, then remo
 
 ## Development
 
+You need [uv](https://docs.astral.sh/uv/) and Node.js 24.15 or later.
+
+```powershell
+uv sync          # creates .venv with Python 3.12
+npm install
+npm run check    # everything CI checks
+```
+
 | Path | What it holds |
 |---|---|
-| `extension/` | The side panel, settings page and background script. There is no build step. |
-| `helper/host.py` | The native messaging helper: download, transcribe, summarize, save |
-| `helper/summary_rules.md` | The summary format |
+| `src/extension/` | The side panel, settings page and background script |
+| `src/helper/host.py` | The native messaging helper: download, transcribe, summarize, save |
+| `src/helper/summary_rules.md` | The summary format |
+| `src/install.ps1` | Registers the helper with Brave |
+| `tests/python/`, `tests/js/` | Unit tests. Each side must keep at least 90% coverage. |
+| `scripts/build.py` | Packages `src/` into `dist/`, which git ignores |
 
-Run the tests with `uv run --with pytest pytest helper`.
+| Command | What it does |
+|---|---|
+| `npm run check:py` | ruff, black and pytest with coverage |
+| `npm run check:js` | ESLint, html-validate and Vitest with coverage |
+| `npm run audit` | pip-audit and npm audit |
+| `npm run build` | Writes the release zip and its checksum to `dist/` |
+
+### Contributing a change
+
+1. Branch from `main`. Start the name with `feature/`, `fix/`, `docs/` or `chore/`.
+2. Run `npm run check`.
+3. Open a pull request. CI runs the same checks, with the Python tests on Windows.
+
+### Releasing
+
+1. In a pull request, set the new `version` in `src/extension/manifest.json`.
+2. After it's merged, tag that commit on `main` with the same version and push the tag, for example `git tag v0.1.1` and `git push origin v0.1.1`.
+
+GitHub Actions checks the tag, then publishes a release with the zip and its SHA-256 checksum.
 
 ## License
 
