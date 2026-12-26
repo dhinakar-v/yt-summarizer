@@ -119,16 +119,16 @@ test("with both keys the fallback is named", async () => {
 test("Groq's last reported limits are shown under the model they belong to", async () => {
   at(today(9, 4));
   await open({ groqKey: "g", [GPT]: { at: today(9, 2), requests: { limit: 1000, remaining: 988, resetSeconds: 180 }, tokensPerMinute: 8000 } });
-  await says("groqModelLimits", "988 of 1,000 daily requests left at ");
-  expect($("groqModelLimits").textContent).toMatch(/left at 0?9:02.*Full again by 0?9:05.*8,000 tokens per minute/);
+  await says("groqModelLimits", "988 of 1,000 daily requests left. Resets ");
+  expect($("groqModelLimits").textContent).toMatch(/Resets .*26.*9:05.*GMT.*8,000 tokens per minute.*Last checked .*9:02/);
   expect($("groqAudioModelLimits").textContent).toBe("Limits show here after Groq's next transcription.");
 });
 
 test("once Groq's reset time has passed, the old count is no longer shown", async () => {
   at(today(9, 30));
   await open({ groqKey: "g", [GPT]: { at: today(9, 2), requests: { limit: 1000, remaining: 0, resetSeconds: 180 } } });
-  await says("groqModelLimits", "1,000 daily requests. Should be full again since");
-  expect($("groqModelLimits").textContent).toMatch(/since 0?9:05/);
+  await says("groqModelLimits", "Limit of 1,000 daily requests. Last reset ");
+  expect($("groqModelLimits").textContent).toMatch(/reset .*26.*9:05.*GMT/);
   expect($("groqModelLimits").textContent).not.toMatch(/left|per minute/);
 });
 
@@ -136,8 +136,8 @@ test("a Groq refusal shows when to try again until that time, and links to the l
   const local = { groqKey: "g", [WHISPER]: { at: today(9, 2), retrySeconds: 480 } };
   at(today(9, 4));
   await open(local);
-  await says("groqAudioModelLimits", "Limit reached. Try again at ");
-  expect($("groqAudioModelLimits").textContent).toMatch(/at 0?9:10/);
+  await says("groqAudioModelLimits", "Limit reached. Try again after ");
+  expect($("groqAudioModelLimits").textContent).toMatch(/after .*26.*9:10.*GMT/);
   expect($("groqAudioModelLimits").className).toContain("bad");
   at(today(9, 11));
   await open(local);
@@ -150,7 +150,7 @@ test("a Groq refusal shows when to try again until that time, and links to the l
 test("times on another day include the date", async () => {
   at(today(9, 4));
   await open({ groqKey: "g", [GPT]: { at: today(-10, 0), requests: { limit: 1000, remaining: 1, resetSeconds: 60 } } });
-  await says("groqModelLimits", "full again since");
+  await says("groqModelLimits", "Last reset ");
   expect($("groqModelLimits").textContent).toMatch(/25/);
 });
 
@@ -189,10 +189,11 @@ const USAGE = { free_model_daily_requests: { used: 12, limit: 50, remaining: 38 
 
 test("a free OpenRouter model shows today's free requests and when they reset", async () => {
   await open({ openrouterKey: "o" }, {}, { data: USAGE });
-  await says("openrouterModelLimits", "12 of 50 free requests used today, shared by all free models. Next reset: ");
+  await says("openrouterModelLimits", "38 of 50 daily requests left, shared by all free models. Resets ");
   const midnightUtc = new Date(new Date().setUTCHours(24, 0, 0, 0)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   expect($("openrouterModelLimits").textContent).toContain(midnightUtc);
-  expect($("openrouterAudioModelLimits").textContent).toContain("12 of 50");
+  expect($("openrouterModelLimits").textContent).toContain("GMT");
+  expect($("openrouterAudioModelLimits").textContent).toContain("38 of 50");
   expect(fetch).toHaveBeenCalledWith(`${OPENROUTER}/key`, { headers: { Authorization: "Bearer o" } });
 });
 
@@ -210,7 +211,7 @@ test("a paid OpenRouter model shows what the key spent, and its cap when it has 
 
 test("used-up free requests stand out, and a missing count is explained", async () => {
   await open({ openrouterKey: "o" }, {}, { data: { ...USAGE, free_model_daily_requests: { used: 50, limit: 50, remaining: 0 } } });
-  await says("openrouterModelLimits", "50 of 50 free requests used today");
+  await says("openrouterModelLimits", "0 of 50 daily requests left");
   expect($("openrouterModelLimits").className).toContain("bad");
   await open({ openrouterKey: "o" }, {}, { data: { ...USAGE, free_model_daily_requests: null } });
   await says("openrouterModelLimits", "OpenRouter doesn't report a free request limit for this key.");
@@ -227,14 +228,14 @@ test.each([[401, {}, "OpenRouter rejected the saved key"], ["offline", {}, "Coul
 test("OpenRouter usage is read again when a job ends, not while it runs", async () => {
   const usage = { data: { ...USAGE } };
   await open({ openrouterKey: "o" }, {}, usage);
-  await says("openrouterModelLimits", "12 of 50");
+  await says("openrouterModelLimits", "38 of 50");
   const lookups = () => fetch.mock.calls.filter(([url]) => url === `${OPENROUTER}/key`).length;
   usage.data.free_model_daily_requests = { used: 13, limit: 50, remaining: 37 };
   await chrome.storage.session.set({ "job:jNQXAC9IVRw": { status: "working" } });
   await new Promise((r) => setTimeout(r));
   expect(lookups()).toBe(1);
   await chrome.storage.session.set({ "job:jNQXAC9IVRw": { status: "done" } });
-  await says("openrouterModelLimits", "13 of 50");
+  await says("openrouterModelLimits", "37 of 50");
   await chrome.storage.session.remove("job:jNQXAC9IVRw");
   expect(lookups()).toBe(2);
 });
@@ -242,7 +243,7 @@ test("OpenRouter usage is read again when a job ends, not while it runs", async 
 test("OpenRouter usage follows the key and the chosen model", async () => {
   await open({}, {}, { data: USAGE });
   saveKey("openrouter", "a-plain-long-key-5678");
-  await says("openrouterModelLimits", "12 of 50");
+  await says("openrouterModelLimits", "38 of 50");
   pick("openrouterModel", "z/paid");
   await says("openrouterModelLimits", "This key spent");
   vi.stubGlobal("confirm", () => true);
@@ -252,7 +253,7 @@ test("OpenRouter usage follows the key and the chosen model", async () => {
 
 test("a slow usage reply for a deleted key is dropped", async () => {
   await open({ openrouterKey: "o" }, {}, { data: USAGE });
-  await says("openrouterModelLimits", "12 of 50");
+  await says("openrouterModelLimits", "38 of 50");
   let answer;
   fetch.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
   await chrome.storage.session.set({ "job:jNQXAC9IVRw": { status: "error" } });
@@ -262,4 +263,16 @@ test("a slow usage reply for a deleted key is dropped", async () => {
   answer(new Response(JSON.stringify({ data: USAGE })));
   await new Promise((r) => setTimeout(r, 20));
   expect($("openrouterModelLimits").textContent).toBe("");
+});
+
+test("used-up Groq requests stand out until they reset", async () => {
+  const local = { groqKey: "g", [GPT]: { at: today(9, 2), requests: { limit: 1000, remaining: 0, resetSeconds: 180 } } };
+  at(today(9, 4));
+  await open(local);
+  await says("groqModelLimits", "0 of 1,000 daily requests left");
+  expect($("groqModelLimits").className).toContain("bad");
+  at(today(9, 6));
+  await open(local);
+  await says("groqModelLimits", "Last reset");
+  expect($("groqModelLimits").className).not.toContain("bad");
 });

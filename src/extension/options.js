@@ -70,20 +70,25 @@ async function fillModels(provider, suffix) {
 }
 
 const count = (n) => n.toLocaleString();
-const clock = (time) => new Date(time).toLocaleString([], { hour: "numeric", minute: "2-digit",
-  ...(new Date(time).toDateString() !== new Date().toDateString() && { month: "short", day: "numeric" }) });
+const clock = (time, zone) => new Date(time).toLocaleString([],
+  { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: zone });
+const resetTime = (time) => clock(time, "shortOffset"); // such as "27 Dec, 5:30 GMT+5:30"
+
+// Both providers' daily requests read the same way.
+const requestsLeft = ({ remaining, limit }, resets, note = "") =>
+  `${count(remaining)} of ${count(limit)} daily requests left${note}. Resets ${resetTime(resets)}.`;
 
 function groqLimits(suffix, limits) {
   if (!limits) return { text: `Limits show here after Groq's next ${suffix === "AudioModel" ? "transcription" : "summary"}.` };
-  const { at, requests, tokensPerMinute, retrySeconds = 0 } = limits, parts = [], retry = at + retrySeconds * 1000;
-  if (retry > Date.now()) parts.push(`Limit reached. Try again at ${clock(retry)}.`);
-  if (requests) {
-    const full = at + requests.resetSeconds * 1000;
-    parts.push(full > Date.now() ? `${count(requests.remaining)} of ${count(requests.limit)} daily requests left at ${clock(at)}. Full again by ${clock(full)}.`
-      : `${count(requests.limit)} daily requests. Should be full again since ${clock(full)}.`);
-  }
+  const { at, requests, tokensPerMinute, retrySeconds = 0 } = limits, parts = [], now = Date.now();
+  const retry = at + retrySeconds * 1000, resets = at + (requests?.resetSeconds ?? 0) * 1000;
+  if (retry > now) parts.push(`Limit reached. Try again after ${resetTime(retry)}.`);
+  if (requests) parts.push(resets > now ? requestsLeft(requests, resets)
+    : `Limit of ${count(requests.limit)} daily requests. Last reset ${resetTime(resets)}.`);
   if (tokensPerMinute) parts.push(`${count(tokensPerMinute)} tokens per minute.`);
-  return { text: parts.join(" "), kind: retry > Date.now() ? "bad" : "", link: !requests };
+  if (requests && resets > now) parts.push(`Last checked ${clock(at)}.`);
+  const usedUp = retry > now || (requests?.remaining === 0 && resets > now);
+  return { text: parts.join(" "), kind: usedUp ? "bad" : "", link: !requests };
 }
 
 async function showGroqLimits() {
@@ -106,7 +111,7 @@ const dollars = (n) => n.toLocaleString("en-US", { style: "currency", currency: 
 function openrouterLimits(model, { free_model_daily_requests: free, usage_daily, usage_monthly, limit, limit_remaining, limit_reset }) {
   if (/[:/]free$/.test(model)) {
     if (!free) return { text: "OpenRouter doesn't report a free request limit for this key." };
-    return { text: `${count(free.used)} of ${count(free.limit)} free requests used today, shared by all free models. Next reset: ${clock(new Date().setUTCHours(24, 0, 0, 0))}.`,
+    return { text: requestsLeft(free, new Date().setUTCHours(24, 0, 0, 0), ", shared by all free models"),
       kind: free.remaining > 0 ? "" : "bad" };
   }
   const spent = `This key spent ${dollars(usage_daily)} today and ${dollars(usage_monthly)} this month.`;

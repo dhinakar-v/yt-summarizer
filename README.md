@@ -56,8 +56,8 @@ Settings shows a line under each model whose provider has a key:
 
 | Provider | What it shows | Where it comes from |
 |---|---|---|
-| Groq | Requests left today, when they're full again, and the tokens per minute limit. After a refusal, when to try again. | Groq's last reply to a job, so there's nothing to show until the first one, and use by other apps since then isn't counted. |
-| OpenRouter | For a free model, today's free requests and when they reset. For a paid one, what the key spent, and what's left of its cap if it has one. | Looked up when settings opens and after each job. This doesn't use up any requests. |
+| Groq | Daily requests left, when they reset, and the tokens per minute limit. After a refusal, when to try again. | Groq's last reply to a job, so there's nothing to show until the first one, and use by other apps since then isn't counted. |
+| OpenRouter | For a free model, daily requests left and when they reset. For a paid one, what the key spent, and what's left of its cap if it has one. | Looked up when settings opens and after each job. This doesn't use up any requests. |
 
 Groq doesn't report every limit, such as audio seconds per day. Its [limits page](https://console.groq.com/settings/limits) lists them all.
 
