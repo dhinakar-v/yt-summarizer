@@ -1,5 +1,7 @@
 """Run: uv run --with pytest pytest helper"""
 import json
+import os
+import time
 
 import host
 import pytest
@@ -123,3 +125,19 @@ def test_model_replies_are_checked():
     for bad in ("", "sorry", "{}", json.dumps({**SUMMARY, "sections": []}), json.dumps({**SUMMARY, "sections": ["x"]})):
         with pytest.raises(JobError):
             parse_summary(bad, 1726)
+
+
+def test_saved_summaries_keep_only_the_newest_videos(monkeypatch, tmp_path):
+    monkeypatch.setattr(host, "OUT", tmp_path)
+    monkeypatch.setattr(host, "KEEP_VIDEOS", 2)
+    (tmp_path / "notes.json").write_text("not ours")
+    for age, vid in ((3, "aaaaaaaaaaa"), (2, "bbbbbbbbbbb")):
+        for suffix in ("html", "json", "summary.json"):
+            file = tmp_path / f"{vid}.{suffix}"
+            file.write_text('{"type": "done"}')
+            os.utime(file, (time.time() - age * 86400,) * 2)
+    host.save_result("ccccccccccc", {"type": "done", "summary": "new"})
+    assert host.load_result("ccccccccccc")["summary"] == "new"
+    assert host.load_result("bbbbbbbbbbb")["type"] == "done"
+    assert host.load_result("aaaaaaaaaaa") == {"type": "none"}
+    assert not list(tmp_path.glob("aaaaaaaaaaa*")) and (tmp_path / "notes.json").exists()

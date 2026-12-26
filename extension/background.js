@@ -1,6 +1,7 @@
 import { loadSettings } from "./settings.js";
 
-// One Job per video, stored in session storage under "job:<videoId>". The panel only reads jobs; this file writes them.
+// One Job per video, stored in session storage under "job:<videoId>". The helper also keeps finished ones in the
+// Windows temp folder, and `restore` brings them back after a restart. The panel only reads jobs; this file writes them.
 // Job = { status: "working", request, startedAt, step, source? } | { status: "done", request, video, summary, source, transcriber, model, notes }
 //     | { status: "error", request, code, message, video }
 const HOST = "com.yt_summarize.helper";
@@ -61,11 +62,21 @@ async function start(id, request) {
   port.postMessage({ type: "summarize", ...request, settings });
 }
 
+async function restore(id) {
+  const saved = await chrome.runtime.sendNativeMessage(HOST, { type: "load", id }).catch(() => null);
+  if (saved?.type !== "done" || running.has(id) || (await chrome.storage.session.get(`job:${id}`))[`job:${id}`]) return;
+  const { type: status, ...rest } = saved;
+  await save(id, { status, ...rest });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === "start") {
     start(message.id, message.request);
   } else if (message.type === "cancel") {
     running.get(message.id)?.();
+  } else if (message.type === "restore") {
+    restore(message.id).finally(() => reply());
+    return true;
   } else if (message.type === "open") {
     chrome.runtime.sendNativeMessage(HOST, { type: "open", id: message.id }, (answer) =>
       reply(answer ? answer.message : hostError(chrome.runtime.lastError?.message)));

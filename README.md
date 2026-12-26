@@ -28,7 +28,7 @@ Edit `helper/summary_rules.md`. It applies to every model from the next summary 
 ## Troubleshooting
 
 - **Downloads stop working:** YouTube changes often. Rerun `install.ps1` to update yt-dlp.
-- **Old pages are gone:** pages and transcripts are in `%TEMP%\yt-summarize`, which Windows may clean up.
+- **An old summary is gone:** the newest 50 videos are kept in `%TEMP%\yt-summarize`, and nowhere else. Clearing the temp folder removes them.
 
 ## Tests
 

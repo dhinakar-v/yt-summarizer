@@ -4,9 +4,11 @@
 # ///
 """Brave starts this for one job over native messaging; it exits when the job ends.
 
-In:  {type: "summarize", url, language, source: "audio" | "captions", transcript?, settings}  or  {type: "open", id}
+In:  {type: "summarize", url, language, source: "audio" | "captions", transcript?, settings}
+     or {type: "open", id}  or  {type: "load", id}
      settings: {audioPrimary, summaryPrimary: "groq" | "openrouter", and Key, AudioModel, Model for each provider}
 Out: {type: "progress", step, source?}, then {type: "done", video, summary, source, transcriber, model, notes} or {type: "error", code, message, video?}
+     "open" answers {type: "opened"}. "load" answers the saved {type: "done", request, ...} or {type: "none"}.
 """
 import html
 import json
@@ -22,6 +24,7 @@ from pathlib import Path
 
 MAX_AUDIO_SECONDS = 30 * 60  # for every provider
 MAX_UPLOAD_BYTES = 25_000_000
+KEEP_VIDEOS = 50
 OUT = Path(tempfile.gettempdir()) / "yt-summarize"
 LANGUAGES = {
     "English": "en", "Hindi": "hi", "Tamil": "ta", "Telugu": "te", "Kannada": "kn",
@@ -404,8 +407,29 @@ def run_job(request, send):
     (summary, model), more = with_fallback(settings["summaryPrimary"], settings,
                                            lambda p: write_summary(p, settings, video, messages))
     (OUT / f"{vid}.html").write_text(render(video, segments, summary, language, source, transcriber, model), "utf-8")
-    send({"type": "done", "video": video, "summary": summary, "source": source, "transcriber": transcriber,
-          "model": model, "notes": list(dict.fromkeys(notes + more))})
+    result = {"type": "done", "video": video, "summary": summary, "source": source, "transcriber": transcriber,
+              "model": model, "notes": list(dict.fromkeys(notes + more))}
+    save_result(vid, {**result, "request": {k: request[k] for k in ("url", "language", "source")}})
+    send(result)
+
+
+def save_result(vid, result):
+    """Keep finished summaries in the temp folder, and drop every file of all but the newest videos."""
+    (OUT / f"{vid}.summary.json").write_text(json.dumps(result, ensure_ascii=False), "utf-8")
+    newest = {}
+    for file in OUT.iterdir():
+        if m := re.fullmatch(r"([\w-]{11})\.(?:html|json|summary\.json)", file.name):
+            newest[m[1]] = max(newest.get(m[1], 0), file.stat().st_mtime)
+    for old in sorted(newest, key=newest.get, reverse=True)[KEEP_VIDEOS:]:
+        for suffix in ("html", "json", "summary.json"):
+            (OUT / f"{old}.{suffix}").unlink(missing_ok=True)
+
+
+def load_result(vid):
+    try:
+        return json.loads((OUT / f"{vid}.summary.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {"type": "none"}
 
 
 def open_page(vid):
@@ -439,6 +463,8 @@ def main():
         if request["type"] == "open":
             open_page(request["id"])
             send({"type": "opened"})
+        elif request["type"] == "load":
+            send(load_result(request["id"]))
         else:
             run_job(request, send)
     except JobError as e:

@@ -8,6 +8,7 @@ const view = document.getElementById("view");
 const drafts = new Map(); // videoId -> pasted transcript, kept while you switch tabs
 const scrolls = new Map(); // place -> scroll position, so each summary keeps its own
 const editing = new Set(); // videoIds whose finished summary is set aside to pick new options
+const looked = new Set(); // videoIds already checked for a summary saved earlier
 let shown = {}; // what is on screen: { key, place, id, stage }
 let latestRefresh = 0;
 let ticker;
@@ -69,6 +70,14 @@ function setEditing(id, on) {
 
 function noVideoView() {
   return [el("p", { className: "mut", textContent: "Open a YouTube video to summarize it." }), el("footer", {}, settingsLink())];
+}
+
+function lookingView({ id }) {
+  chrome.runtime.sendMessage({ type: "restore", id }).finally(() => {
+    looked.add(id);
+    refresh();
+  });
+  return [el("p", { className: "mut", textContent: "Looking for a saved summary…" })];
 }
 
 function setupView() {
@@ -159,6 +168,7 @@ function doneView({ id, tab, job }) {
 }
 
 function pickView(job, id, hasKey) {
+  if (!job && !looked.has(id)) return lookingView;
   if (!job || (job.status === "done" && editing.has(id))) return hasKey ? readyView : setupView;
   if (job.status === "error") return job.code === "no_captions" ? noCaptionsView : errorView;
   return job.status === "working" ? workingView : doneView;
