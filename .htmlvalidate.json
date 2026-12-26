@@ -1,0 +1,9 @@
+{
+  "root": true,
+  "extends": ["html-validate:recommended"],
+  "rules": {
+    "autocomplete-password": "off",
+    "doctype-style": "off",
+    "no-implicit-close": "off"
+  }
+}
