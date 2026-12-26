@@ -145,14 +145,9 @@ function errorView({ id, job }) {
 
 function doneView({ id, tab, job }) {
   const { tldr, takeaways, sections } = job.summary;
-  const problem = el("p", { className: "error", role: "alert", hidden: true });
-  const openPage = async () => {
-    problem.textContent = await chrome.runtime.sendMessage({ type: "open", id }) ?? "";
-    problem.hidden = !problem.textContent;
-  };
+  const openPage = () => chrome.tabs.create({ url: chrome.runtime.getURL(`summary.html?id=${id}`) });
   return [
     el("nav", { ariaLabel: "Summary actions" }, link("Open full page", openPage), link("Summarize again", () => setEditing(id, true)), settingsLink()),
-    problem,
     job.notes.length > 0 && el("p", { className: "mut small", textContent: `A fallback was used. ${job.notes.join(" ")}` }),
     el("div", { lang: LANGUAGES[job.request.language] },
       el("p", { textContent: tldr }),

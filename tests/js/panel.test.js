@@ -94,16 +94,12 @@ test("a timestamp jumps the video in its tab", async () => {
   expect(player.play).toHaveBeenCalled();
 });
 
-test("problems opening the full page are shown, then cleared", async () => {
+test("the full page opens in a tab of the extension, and the panel itself has no Listen", async () => {
   await open({ job: done });
   await shows("Elephants.");
-  const alert = document.querySelector("[role=alert]");
-  chrome.runtime.sendMessage.mockResolvedValueOnce("The page is gone.");
+  expect(text()).not.toContain("Listen");
   click("Open full page");
-  await vi.waitFor(() => expect(alert.hidden).toBe(false));
-  expect(alert.textContent).toBe("The page is gone.");
-  click("Open full page");
-  await vi.waitFor(() => expect(alert.hidden).toBe(true));
+  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: `chrome-extension://test/summary.html?id=${ID}` });
 });
 
 test("summarizing again offers the options and a way back", async () => {

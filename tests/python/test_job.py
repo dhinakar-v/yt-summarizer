@@ -1,11 +1,13 @@
 """The helper's jobs from request to reply, with YouTube and the providers faked at the network edge."""
 
+import base64
 import io
 import json
 import os
 import struct
 import subprocess
 import sys
+import wave
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -330,17 +332,236 @@ def test_long_videos_show_hours():
     assert (host.clock(59), host.clock(3723)) == ("0:59", "1:02:03")
 
 
-def test_opening_a_page(monkeypatch, tmp_path):
-    opened = []
+def test_a_page_is_sent_in_messages_the_browser_accepts(talk, monkeypatch, tmp_path):
     monkeypatch.setattr(host, "OUT", tmp_path)
-    monkeypatch.setattr(host.webbrowser, "open", opened.append)
-    page = tmp_path / f"{VID}.html"
-    page.touch()
-    host.open_page(VID)
-    assert opened == [page.as_uri()]
+    page = "<main>" + "தமிழ் " * 100_000 + "</main>"
+    (tmp_path / f"{VID}.html").write_text(page, "utf-8")
+    parts, _ = talk({"type": "page", "id": VID})
+    assert "".join(p["data"] for p in parts) == page
+    assert [p["last"] for p in parts] == [False] * (len(parts) - 1) + [True]
+    assert max(len(json.dumps(p)) for p in parts) < 1024 * 1024  # the browser drops the helper above this
     for missing in ("aaaaaaaaaaa", f"../{VID}"):
-        with pytest.raises(host.JobError, match="no longer in the temp folder"):
-            host.open_page(missing)
+        [failed], _ = talk({"type": "page", "id": missing})
+        assert failed["code"] == "no_page"
+
+
+SPEAK = {"type": "speak", "id": VID, "texts": ["First part.", "Second part."]}
+FISH = {"service": "fish", "model": "s3-pro-free", "voice": "sarah", "key": "fish-key"}
+ELEVEN = {"service": "elevenlabs", "model": "eleven_v4", "voice": "roger", "key": "eleven-key"}
+OPENROUTER = {"service": "openrouter", "model": "heygen/voice:free", "voice": "nadine", "key": "or-key"}
+
+
+def sound(content=b"mp3", kind="audio/mpeg"):
+    return reply(body=content, headers={"content-type": kind})
+
+
+@pytest.fixture
+def voices(monkeypatch, tmp_path):
+    """Fake speech services. `answer(text)` gives each reply, and `credit` is what ElevenLabs says about the account."""
+    monkeypatch.setattr(host, "OUT", tmp_path)
+    (tmp_path / f"{VID}.html").touch()
+    fake = SimpleNamespace(calls=[], answer=lambda text: sound(text.encode()), credit=reply(401, {}))
+
+    def post(url, headers, json, timeout):
+        fake.calls.append((url, headers, json))
+        answer = fake.answer(json.get("text") or json.get("input"))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def get(_url, headers, timeout):
+        if isinstance(fake.credit, Exception):
+            raise fake.credit
+        return fake.credit
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", get)
+    return fake
+
+
+def audio_in(replies):
+    parts = {}
+    for m in replies:
+        if m["type"] == "audio":
+            parts[m["part"]] = parts.get(m["part"], "") + m["data"]
+    return [base64.b64decode(parts[i]) for i in sorted(parts)]
+
+
+def test_a_summary_is_spoken_in_parts_and_reported_once_all_are_ready(talk, voices):
+    replies, _ = talk({**SPEAK, "speech": [FISH]})
+    assert audio_in(replies) == [b"First part.", b"Second part."]
+    kinds = [m["type"] for m in replies]
+    assert kinds.index("audio") > max(i for i, kind in enumerate(kinds) if kind == "speech")
+    assert [(m["ready"], m["total"]) for m in replies if m["type"] == "speech"] == [(0, 2), (1, 2), (2, 2)]
+    assert sorted(m["characters"] for m in replies if m["type"] == "used") == [11, 12]
+    assert replies[-1] == {"type": "spoken", "service": "fish", "notes": []}
+
+
+def test_saved_audio_is_reused_until_the_voice_or_the_summary_changes(talk, voices):
+    talk({**SPEAK, "speech": [FISH]})
+    replies, _ = talk({**SPEAK, "speech": [FISH]})
+    assert len(voices.calls) == 2
+    assert audio_in(replies) == [b"First part.", b"Second part."]
+    assert not [m for m in replies if m["type"] == "used"]
+    talk({**SPEAK, "speech": [{**FISH, "voice": "ethan"}]})
+    assert len(voices.calls) == 4
+    host.save_result(VID, {"type": "done"})
+    talk({**SPEAK, "speech": [FISH]})
+    assert len(voices.calls) == 6
+
+
+def test_after_a_failure_only_the_missing_part_is_made(talk, voices):
+    voices.answer = lambda text: sound(text.encode()) if "First" in text else reply(500, {"message": "down"})
+    replies, crash = talk({**SPEAK, "speech": [FISH]})
+    assert (replies[-1]["type"], replies[-1]["code"], crash) == ("error", "provider", None)
+    assert "Fish Audio returned an error (500). down" in replies[-1]["message"]
+    assert not audio_in(replies)
+    voices.calls.clear()
+    voices.answer = lambda text: sound(text.encode())
+    assert audio_in(talk({**SPEAK, "speech": [FISH]})[0]) == [b"First part.", b"Second part."]
+    assert [body["text"] for _, _, body in voices.calls] == ["Second part."]
+
+
+def test_each_service_gets_its_own_kind_of_request(talk, voices):
+    one = {**SPEAK, "texts": ["Hi."]}
+    for speech in (FISH, ELEVEN):
+        talk({**one, "speech": [speech]})
+    fish, eleven = voices.calls
+    assert fish[0] == "https://api.fish.audio/v1/tts"
+    assert fish[1] == {"Authorization": "Bearer fish-key", "model": "s3-pro-free"}
+    assert (fish[2]["text"], fish[2]["reference_id"], fish[2]["format"]) == ("Hi.", "sarah", "mp3")
+    assert eleven[0].startswith("https://api.elevenlabs.io/v1/text-to-speech/roger")
+    assert eleven[1] == {"xi-api-key": "eleven-key"}
+    assert eleven[2] == {"text": "Hi.", "model_id": "eleven_v4"}
+
+
+def test_raw_audio_from_openrouter_becomes_a_playable_wav(talk, voices):
+    voices.answer = lambda _text: sound(b"\x01\x02" * 8, "audio/pcm;rate=44100;channels=1")
+    replies, _ = talk({**SPEAK, "texts": ["Hi."], "speech": [OPENROUTER]})
+    [(url, headers, body)] = voices.calls
+    assert url == "https://openrouter.ai/api/v1/audio/speech"
+    assert headers == {"Authorization": "Bearer or-key"}
+    assert (body["model"], body["input"], body["voice"]) == ("heygen/voice:free", "Hi.", "nadine")
+    assert next(m["mime"] for m in replies if m["type"] == "audio") == "audio/wav"
+    with wave.open(io.BytesIO(audio_in(replies)[0])) as w:
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()) == (44100, 1, 2, 8)
+
+
+@pytest.mark.parametrize(
+    ("speech", "answer", "code", "text"),
+    [
+        (
+            FISH,
+            reply(429, {"message": "slow"}, {"retry-after": "90"}),
+            "rate_limit",
+            "Fish Audio's limit is used up for about 2 min.",
+        ),
+        (FISH, reply(402, {"message": "pay"}), "credit", "Your Fish Audio credit is too low"),
+        (FISH, reply(401, b"<html>"), "bad_key", "Fish Audio rejected the API key"),
+        (FISH, requests.ConnectionError("x"), "network", "Fish Audio didn't reply."),
+        (FISH, sound(b""), "provider", "Fish Audio sent no audio."),
+        (
+            ELEVEN,
+            reply(401, {"detail": {"status": "quota_exceeded", "message": "x"}}),
+            "credit",
+            "ElevenLabs credit is too low",
+        ),
+        (
+            ELEVEN,
+            reply(401, {"detail": {"status": "missing_permissions", "message": "Missing text_to_speech."}}),
+            "bad_key",
+            "Missing text_to_speech.",
+        ),
+        (ELEVEN, reply(422, {"detail": [{"msg": "bad voice"}]}), "provider", "bad voice"),
+        (
+            OPENROUTER,
+            reply(200, {"error": {"code": 429, "message": "x"}}, {"content-type": "application/json"}),
+            "rate_limit",
+            "OpenRouter's limit is used up",
+        ),
+        ({**FISH, "key": " "}, None, "no_key", "Fish Audio has no API key in settings."),
+    ],
+)
+def test_speech_failures_are_explained(talk, voices, speech, answer, code, text):  # noqa: PLR0913, PLR0917
+    voices.answer = lambda _text: answer
+    replies, crash = talk({**SPEAK, "speech": [speech]})
+    assert (replies[-1]["type"], replies[-1]["code"], crash) == ("error", code, None)
+    assert text in replies[-1]["message"]
+
+
+def test_elevenlabs_credits_are_checked_before_any_are_spent(talk, voices):
+    voices.credit = reply(body={"character_count": 9990, "character_limit": 10000})
+    replies, _ = talk({**SPEAK, "speech": [ELEVEN]})
+    assert replies[-1]["code"] == "credit"
+    assert "needs 23 ElevenLabs credits and 10 are left" in replies[-1]["message"]
+    assert not voices.calls
+    voices.credit = reply(body={"character_count": 0, "character_limit": 10000})
+    assert talk({**SPEAK, "speech": [ELEVEN]})[0][-1]["type"] == "spoken"
+
+
+@pytest.mark.parametrize("credit", [reply(401, {"detail": {}}), requests.ConnectionError("x"), reply(body=b"<html>")])
+def test_unreadable_elevenlabs_credits_do_not_stop_it(talk, voices, credit):
+    voices.credit = credit
+    assert talk({**SPEAK, "speech": [ELEVEN]})[0][-1]["type"] == "spoken"
+
+
+def by_service(voices, **answers):
+    """Answer each service differently, told apart by its address."""
+    post = requests.post
+    names = {"api.fish.audio": "fish", "api.elevenlabs.io": "elevenlabs"}
+
+    def routed(url, **request):
+        voices.answer = answers[names[url.split("/")[2]]]
+        return post(url, **request)
+
+    return routed
+
+
+def test_the_fallback_reads_the_whole_summary_and_says_why(talk, voices, monkeypatch):
+    spoken = {"fish": lambda t: sound(b"fish " + t.encode()), "elevenlabs": lambda t: sound(b"eleven " + t.encode())}
+    refused = reply(429, {"message": "slow"})
+    broken = {**spoken, "fish": lambda t: spoken["fish"](t) if "First" in t else refused}
+    both = {**SPEAK, "speech": [FISH, ELEVEN]}
+    with monkeypatch.context() as patch:
+        patch.setattr(host, "SPEECH_AT_ONCE", 1)
+        patch.setattr(requests, "post", by_service(voices, **broken))
+        replies, _ = talk(both)
+    assert audio_in(replies) == [b"eleven First part.", b"eleven Second part."]
+    assert replies[-1] == {"type": "spoken", "service": "elevenlabs", "notes": ["Fish Audio's limit is used up."]}
+    assert [m["service"] for m in replies if m["type"] == "used"] == ["fish", "elevenlabs", "elevenlabs"]
+
+
+def test_the_fallback_is_left_alone_while_the_primary_works(talk, voices):
+    replies, _ = talk({**SPEAK, "speech": [FISH, ELEVEN]})
+    assert replies[-1]["service"] == "fish"
+    assert {url for url, _, _ in voices.calls} == {"https://api.fish.audio/v1/tts"}
+
+
+def test_when_both_services_fail_both_reasons_are_given(talk, voices):
+    voices.answer = lambda _text: reply(429, {"message": "slow"})
+    replies, _ = talk({**SPEAK, "speech": [FISH, {**ELEVEN, "key": ""}]})
+    assert replies[-1]["type"] == "error"
+    assert replies[-1]["message"] == "Fish Audio's limit is used up. ElevenLabs has no API key in settings."
+
+
+def test_a_limit_refusal_is_reported_with_when_to_retry(talk, voices):
+    voices.answer = lambda _text: reply(429, {"message": "slow"}, {"retry-after": "90"})
+    replies, _ = talk({**SPEAK, "speech": [FISH]})
+    assert [m for m in replies if m["type"] == "refused"] == [
+        {"type": "refused", "service": "fish", "retrySeconds": 90},
+    ]
+
+
+def test_no_more_parts_are_asked_for_after_a_refusal(talk, voices, monkeypatch):
+    monkeypatch.setattr(host, "SPEECH_AT_ONCE", 1)
+    voices.answer = lambda _text: reply(429, {"message": "slow"})
+    talk({**SPEAK, "texts": ["1", "2", "3", "4"], "speech": [FISH]})
+    assert len(voices.calls) == 1
+
+
+def test_speech_is_only_made_for_a_real_video_id(talk, voices):
+    replies, _ = talk({**SPEAK, "id": f"../{VID}", "speech": [FISH]})
+    assert (replies[-1]["code"], voices.calls) == ("no_page", [])
 
 
 class ExitedError(Exception):
@@ -393,16 +614,13 @@ def talk(monkeypatch):
     return talk
 
 
-def test_messages_over_native_messaging(talk, youtube, provider, monkeypatch):
+def test_messages_over_native_messaging(talk, youtube, provider):
     provider.replies = [summary_reply()]
     request = {"type": "summarize", "url": URL, "language": "English", "source": "captions", "settings": SETTINGS}
     replies, _ = talk(request)
     assert [r["type"] for r in replies] == ["progress", "progress", "progress", "limits", "done"]
     assert talk({"type": "load", "id": VID})[0][0]["summary"] == SUMMARY
-    monkeypatch.setattr(host.webbrowser, "open", lambda _url: None)
-    assert talk({"type": "open", "id": VID}) == ([{"type": "opened"}], None)
-    [failed], crash = talk({"type": "open", "id": "aaaaaaaaaaa"})
-    assert (failed["type"], failed["code"], crash) == ("error", "no_page", None)
+    assert "Elephants." in talk({"type": "page", "id": VID})[0][0]["data"]
     replies, crash = talk({"type": "summarize", "url": URL})
     assert replies[-1]["code"] == "crash"
     assert isinstance(crash, KeyError)

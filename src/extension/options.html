@@ -22,6 +22,20 @@
     <p class="status" id="openrouterStatus" role="status"></p>
     <p class="status">Has free models, which can be busy, and paid ones. <a href="https://openrouter.ai/settings/keys" target="_blank">Manage your OpenRouter keys</a></p>
   </div>
+  <div class="field key" data-provider="fish">
+    <label for="fishKey">Fish Audio</label>
+    <form class="row add" hidden><input id="fishKey" type="password" placeholder="Paste your Fish Audio key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for Fish Audio">Save key</button></form>
+    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for Fish Audio">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for Fish Audio">Delete</button></div>
+    <p class="status" id="fishStatus" role="status"></p>
+    <p class="status">Only for listening. Has a free voice model. <a href="https://fish.audio/app/api-keys" target="_blank">Manage your Fish Audio keys</a></p>
+  </div>
+  <div class="field key" data-provider="elevenlabs">
+    <label for="elevenlabsKey">ElevenLabs</label>
+    <form class="row add" hidden><input id="elevenlabsKey" type="password" placeholder="Paste your ElevenLabs key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for ElevenLabs">Save key</button></form>
+    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for ElevenLabs">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for ElevenLabs">Delete</button></div>
+    <p class="status" id="elevenlabsStatus" role="status"></p>
+    <p class="status">Only for listening. Has free credits each month. The key needs Access to Text to Speech, and to User to show your credits. <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank">Manage your ElevenLabs keys</a></p>
+  </div>
 
   <h2>Transcription</h2>
   <div class="field">
@@ -40,6 +54,23 @@
   </div>
   <div class="field"><label for="groqModel">Groq model</label><select id="groqModel"></select><p class="status" id="groqModelStatus"></p><p class="status" id="groqModelLimits"></p></div>
   <div class="field"><label for="openrouterModel">OpenRouter model</label><select id="openrouterModel"></select><p class="status" id="openrouterModelStatus"></p><p class="status" id="openrouterModelLimits"></p></div>
+
+  <h2>Listen</h2>
+  <div class="field">
+    <label for="listenPrimary">Primary service</label>
+    <select id="listenPrimary"><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option></select>
+  </div>
+  <div class="field">
+    <label for="listenFallback">Fallback service</label>
+    <select id="listenFallback"><option value="none">None</option><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option></select>
+    <p class="status" id="listenStatus"></p>
+  </div>
+  <div class="field"><label for="fishSpeechModel">Fish Audio model</label><select id="fishSpeechModel"></select><p class="status" id="fishSpeechModelStatus"></p><p class="status" id="fishSpeechModelLimits"></p></div>
+  <div class="field"><label for="fishVoice">Fish Audio voice</label><select id="fishVoice"></select><p class="status" id="fishVoiceStatus"></p></div>
+  <div class="field"><label for="elevenlabsSpeechModel">ElevenLabs model</label><select id="elevenlabsSpeechModel"></select><p class="status" id="elevenlabsSpeechModelStatus"></p><p class="status" id="elevenlabsSpeechModelLimits"></p></div>
+  <div class="field"><label for="elevenlabsVoice">ElevenLabs voice</label><select id="elevenlabsVoice"></select><p class="status" id="elevenlabsVoiceStatus"></p></div>
+  <div class="field"><label for="openrouterSpeechModel">OpenRouter model</label><select id="openrouterSpeechModel"></select><p class="status" id="openrouterSpeechModelStatus"></p><p class="status" id="openrouterSpeechModelLimits"></p></div>
+  <div class="field"><label for="openrouterVoice">OpenRouter voice</label><select id="openrouterVoice"></select><p class="status" id="openrouterVoiceStatus"></p></div>
 </main>
 <script type="module" src="options.js"></script>
 </html>

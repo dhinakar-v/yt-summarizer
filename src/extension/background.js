@@ -1,10 +1,10 @@
+import { HOST, hostError } from "./helper.js";
 import { loadSettings, saveLimits } from "./settings.js";
 
 // One Job per video, stored in session storage under "job:<videoId>". The helper also keeps finished ones in the
 // Windows temp folder, and `restore` brings them back after a restart. The panel only reads jobs; this file writes them.
 // Job = { status: "working", request, startedAt, step, source? } | { status: "done", request, video, summary, source, transcriber, model, notes }
 //     | { status: "error", request, code, message, video }
-const HOST = "com.yt_summarize.helper";
 const running = new Map(); // videoId -> function that cancels its job
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
@@ -12,11 +12,6 @@ chrome.action.setBadgeBackgroundColor({ color: "#0b6b5d" });
 chrome.action.setBadgeTextColor({ color: "#ffffff" });
 
 const save = (id, job) => chrome.storage.session.set({ [`job:${id}`]: job });
-
-function hostError(raw = "") {
-  if (/not found|forbidden/i.test(raw)) return "The helper isn't installed. Run install.ps1, then try again.";
-  return `The helper stopped unexpectedly. ${raw}`;
-}
 
 // A job marked "working" with no live port was cut off when this worker last stopped.
 const ready = chrome.storage.session.get().then((all) => Promise.all(
@@ -80,10 +75,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     running.get(message.id)?.();
   } else if (message.type === "restore") {
     restore(message.id).finally(() => reply());
-    return true;
-  } else if (message.type === "open") {
-    chrome.runtime.sendNativeMessage(HOST, { type: "open", id: message.id }, (answer) =>
-      reply(answer ? answer.message : hostError(chrome.runtime.lastError?.message)));
     return true;
   }
 });

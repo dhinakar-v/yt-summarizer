@@ -70,11 +70,11 @@ def test_page_escapes_text_from_the_video():
     )
     assert "alert(1)" in page
     assert bad not in page
-    assert page.count("<script") == 1  # the reader's own
+    assert "<script" not in page
     assert "watch?v=jNQXAC9IVRw&amp;t=4s" in page
 
 
-def test_page_carries_the_reader_and_matches_the_sample_the_reader_tests_use():
+def test_page_matches_the_sample_the_page_tests_use():
     page = render(
         {"id": "jNQXAC9IVRw", "title": "Me at the zoo", "channel": "jawed", "duration": 19},
         [{"t": 0, "text": "All right, so here we are."}],
@@ -91,13 +91,8 @@ def test_page_carries_the_reader_and_matches_the_sample_the_reader_tests_use():
         "",
         "a-model",
     )
-    helper = Path(host.__file__).parent
-    script, style = ((helper / name).read_text("utf-8") for name in ("reader.js", "reader.css"))
-    assert script in page
-    assert style in page
-    assert "</script" not in script
     sample = Path(__file__).parents[1] / "js" / "summary.html"
-    assert page.replace(script, "").replace(style, "") == sample.read_text("utf-8")
+    assert page == sample.read_text("utf-8")
 
 
 def track(name):
@@ -235,9 +230,13 @@ def test_saved_summaries_keep_only_the_newest_videos(monkeypatch, tmp_path):
             file = tmp_path / f"{vid}.{suffix}"
             file.write_text('{"type": "done"}')
             os.utime(file, (time.time() - age * 86400,) * 2)
+        audio = tmp_path / f"{vid}.audio"
+        audio.mkdir()
+        (audio / "part.mp3").touch()
     host.save_result("ccccccccccc", {"type": "done", "summary": "new"})
     assert host.load_result("ccccccccccc")["summary"] == "new"
     assert host.load_result("bbbbbbbbbbb")["type"] == "done"
     assert host.load_result("aaaaaaaaaaa") == {"type": "none"}
     assert not list(tmp_path.glob("aaaaaaaaaaa*"))
+    assert (tmp_path / "bbbbbbbbbbb.audio/part.mp3").exists()
     assert (tmp_path / "notes.json").exists()

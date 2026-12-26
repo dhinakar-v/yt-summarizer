@@ -10,7 +10,8 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 - Transcripts from the audio or from YouTube's captions, your choice for each video.
 - Summaries in English, Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati or Punjabi.
 - Groq or OpenRouter as the primary provider for each job, with the other as an automatic fallback.
-- Your usage and limits under each model in settings, with the time they reset.
+- A recording of any summary in a natural voice from Fish Audio, ElevenLabs or OpenRouter, made when you ask for it.
+- Your usage and limits under each model in settings, with the time they reset when the provider reports it.
 - The last 50 summaries saved on your PC, so a video isn't summarized again unless you ask.
 - Nothing running in the background. The browser starts the helper when it's needed, and it exits when it's done.
 
@@ -20,6 +21,7 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs the Python packages for you.
 - [Node.js](https://nodejs.org), which yt-dlp uses to read YouTube pages.
 - An API key from [Groq](https://console.groq.com/keys) or [OpenRouter](https://openrouter.ai/settings/keys). With both, each can be the other's fallback.
+- Optional, to listen to summaries: a key from [Fish Audio](https://fish.audio/app/api-keys) or [ElevenLabs](https://elevenlabs.io/app/settings/api-keys). An OpenRouter key works for this too.
 
 ## Install
 
@@ -61,22 +63,33 @@ Settings shows a line under each model whose provider has a key:
 
 Groq doesn't report every limit, such as audio seconds per day. Its [limits page](https://console.groq.com/settings/limits) lists them all.
 
-## Read a summary aloud
+## Listen to a summary
 
-Choose **Listen** at the top of a summary's full page. A bar opens with play, pause and skip buttons, the voice and the speed. Pitch, volume, keyboard shortcuts and a reset are under **More options**. To start somewhere else, point at a heading or point and choose the play button beside it.
+1. In settings, under **Listen**, pick a primary service and, if you like, a fallback. Each has its own model and voice.
+2. In the side panel, choose **Open full page**, then **Listen** at the top of the page.
 
-- It reads the summary, not the transcript, and marks each sentence as it goes.
-- Only voices installed on your PC are listed, and only those for the summary's language. To add one, open **Settings > Time & language > Speech** in Windows and look under **Manage voices**. Windows doesn't have a voice for every language.
-- Your choices are saved in the browser that opens the page.
-- Pages saved before this feature don't have the button. Summarize the video again to add it.
+The helper has the summary read in parts, and a bar shows how far it is. Playback starts when every part is ready. Then you can pause, skip 10 seconds or a part, move to any point, and change the speed and volume.
+
+- Nothing is recorded until you choose **Listen**, and only the primary service is used. If it fails, the fallback reads the whole summary, so the voice doesn't change halfway.
+- It reads the summary, not the transcript.
+- The recordings are kept with the summary, so listening again uses no more of your limit. Another voice, model or service, or summarizing the video again, makes new ones.
+- After a failure, **Try again** only makes the parts that are missing.
+
+| Service | Free use | What settings shows |
+|---|---|---|
+| Fish Audio | Its free model, under fair use. It publishes no limit. | What this browser recorded today, and any refusal |
+| ElevenLabs | Monthly credits, one per character, for personal use | Credits left, when they reset, and what this browser recorded today |
+| OpenRouter | Its free voice models, which share the free daily requests | Daily requests left, when they reset, and what this browser recorded today |
+
+The helper checks your ElevenLabs credits first and stops if there are too few. For that, the key needs **Access** to **User** as well as **Text to Speech**.
 
 ## Privacy
 
 - API keys are stored unencrypted in your browser profile, and each is sent only to its own provider.
 - The audio goes to the provider that transcribes it, and the transcript goes to the provider that summarizes it.
 - Groq's last reported limits are kept in your browser profile until you delete the Groq key.
-- Summaries, pages and transcripts are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them.
-- Reading aloud uses voices on your PC, so the text isn't sent anywhere.
+- When you choose **Listen**, the summary goes to the voice service you picked, or to its fallback. Check their terms: free plans may keep what you send or use it to improve their models.
+- Summaries, pages, transcripts and recordings are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them.
 - There is no analytics and no server of its own.
 
 ## Change the summary format
@@ -104,10 +117,9 @@ npm run check    # everything CI checks
 
 | Path | What it holds |
 |---|---|
-| `src/extension/` | The side panel, settings page and background script |
-| `src/helper/host.py` | The native messaging helper: download, transcribe, summarize, save |
+| `src/extension/` | The side panel, full summary page, settings page and background script |
+| `src/helper/host.py` | The native messaging helper: download, transcribe, summarize, record, save |
 | `src/helper/summary_rules.md` | The summary format |
-| `src/helper/reader.js`, `reader.css` | The reader that `host.py` embeds in each full page |
 | `src/install.ps1` | Registers the helper with Brave |
 | `tests/python/`, `tests/js/` | Unit tests. Each side must keep at least 90% coverage. |
 | `scripts/build.py` | Packages `src/` into `dist/`, which git ignores |

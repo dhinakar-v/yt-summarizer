@@ -6,14 +6,23 @@
 Brave starts this for one job over native messaging; it exits when the job ends.
 
 In:  {type: "summarize", url, language, source: "audio" | "captions", transcript?, settings}
-     or {type: "open", id}  or  {type: "load", id}
+     or {type: "load", id}  or  {type: "page", id}
+     or {type: "speak", id, texts, speech: [{service: "fish" | "elevenlabs" | "openrouter", model, voice, key}, ...]}
      settings: {audioPrimary, summaryPrimary: "groq" | "openrouter", and Key, AudioModel, Model for each provider}
 Out: {type: "progress", step, source?} and {type: "limits", model, requests?: {limit, remaining, resetSeconds},
      tokensPerMinute?, retrySeconds?} for each Groq reply, then {type: "done", video, summary, source, transcriber, model, notes} or {type: "error", code, message, video?}
-     "open" answers {type: "opened"}. "load" answers the saved {type: "done", request, ...} or {type: "none"}.
+     "load" answers the saved {type: "done", request, ...} or {type: "none"}.
+     "page" answers {type: "page", data, last}, where data is a slice of the saved page's HTML.
+     "speak" makes one recording per text with the first service in `speech`, or all of them with the next if it fails.
+     It reuses saved ones, and sends {type: "speech", service, ready, total} as they get ready and
+     {type: "used", service, characters} for each new one or {type: "refused", service, retrySeconds} at a limit, then {type: "audio", part, mime, data, last}, where data is
+     a slice of base64, and {type: "spoken", service, notes}.
 """
 
+import base64
+import hashlib
 import html
+import io
 import json
 import math
 import os
@@ -23,7 +32,8 @@ import struct
 import sys
 import tempfile
 import threading
-import webbrowser
+import wave
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http import HTTPStatus
 from pathlib import Path
 
@@ -50,8 +60,11 @@ PROVIDERS = {
     "groq": {"name": "Groq", "url": "https://api.groq.com/openai/v1"},
     "openrouter": {"name": "OpenRouter", "url": "https://openrouter.ai/api/v1"},
 }
+SPEECH = {"fish": "Fish Audio", "elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
+SPEECH_AT_ONCE = 2  # ElevenLabs allows two requests at a time on its free plan
+MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
+SLICE = 150_000  # characters per message, since the browser accepts 1 MB and JSON can take six bytes for each
 RULES = Path(__file__).with_name("summary_rules.md")
-READER = Path(__file__).with_name("reader.js")  # reads a saved page aloud, styled by reader.css
 
 
 def strict_object(**properties):
@@ -77,6 +90,8 @@ class JobError(Exception):
 
 class ProviderError(JobError):
     """One provider couldn't do the job, so the other one may."""
+
+    retry = 0  # seconds until its limit allows another try, when it says
 
 
 def video_id(url):
@@ -183,8 +198,8 @@ def clean(error):
     return re.sub(r"\x1b\[[\d;]*m|^ERROR: ", "", str(error)).split("\n")[0][:300]
 
 
-def api_key(settings, provider):
-    name, key = PROVIDERS[provider]["name"], (settings.get(f"{provider}Key") or "").strip()
+def check_key(name, key):
+    key = (key or "").strip()
     if not key:
         raise ProviderError("no_key", f"{name} has no API key in settings.")
     if not re.fullmatch(r"[!-~]+", key):
@@ -192,14 +207,49 @@ def api_key(settings, provider):
     return key
 
 
-def with_fallback(primary, attempt):
-    """Try the primary provider, then the other one. Returns (attempt's result, notes on what failed)."""
+def refusal(name, status, error, headers):
+    """The error to raise for a provider's error reply, with a message the user can act on."""
+    metadata = error.get("metadata") or {}
+    if status == HTTPStatus.UNAUTHORIZED:
+        return ProviderError("bad_key", f"{name} rejected the API key in settings.")
+    if status == HTTPStatus.PAYMENT_REQUIRED:
+        return ProviderError("credit", f"Your {name} credit is too low for this model.")
+    if status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE:
+        return ProviderError("too_long", f"This is too long for your {name} limit.")
+    if status == HTTPStatus.TOO_MANY_REQUESTS and metadata.get("limit_source") == "upstream_provider_shared_pool":
+        return ProviderError("busy", f"The chosen {name} model is overloaded right now.")
+    if status == HTTPStatus.TOO_MANY_REQUESTS:
+        wait = headers.get("retry-after", "")
+        retry = int(wait) if wait.isdigit() else 0
+        limited = ProviderError(
+            "rate_limit",
+            f"{name}'s limit is used up" + (f" for about {-(-retry // 60)} min." if retry else "."),
+        )
+        limited.retry = retry
+        return limited
+    detail = str(metadata.get("raw") or error.get("message"))[:200]
+    return ProviderError(
+        "bad_request" if status == HTTPStatus.BAD_REQUEST else "provider",
+        f"{name} returned an error ({status}). {detail}",
+    )
+
+
+def first_success(options, attempt):
+    """Try each option in turn. Returns (its result or None when all failed, the failures before it)."""
     failures = []
-    for provider in sorted(PROVIDERS, key=lambda p: p != primary):
+    for option in options:
         try:
-            return attempt(provider), [str(e) for e in failures]
+            return attempt(option), failures
         except ProviderError as e:
             failures.append(e)
+    return None, failures
+
+
+def with_fallback(primary, attempt):
+    """Try the primary provider, then the other one. Returns (attempt's result, notes on what failed)."""
+    result, failures = first_success(sorted(PROVIDERS, key=lambda p: p != primary), attempt)
+    if result is not None:
+        return result, [str(e) for e in failures]
     codes = {e.code for e in failures}
     if codes == {"no_key"}:
         raise JobError("no_key", "Add a Groq or OpenRouter API key in settings.")
@@ -237,7 +287,8 @@ def post(provider, path, settings, send, **request):
     """Call a provider, turning each failure into a message the user can act on."""
     import requests  # noqa: PLC0415 - slow to load, see ydl
 
-    name, key = PROVIDERS[provider]["name"], api_key(settings, provider)
+    name = PROVIDERS[provider]["name"]
+    key = check_key(name, settings.get(f"{provider}Key"))
     try:
         r = requests.post(
             PROVIDERS[provider]["url"] + path,
@@ -258,26 +309,7 @@ def post(provider, path, settings, send, **request):
         return body
     # OpenRouter can report an upstream failure inside a 200 reply.
     error = error if isinstance(error, dict) else {"message": error or r.reason}
-    status, metadata = error.get("code") if r.ok else r.status_code, error.get("metadata") or {}
-    if status == HTTPStatus.UNAUTHORIZED:
-        raise ProviderError("bad_key", f"{name} rejected the API key in settings.")
-    if status == HTTPStatus.PAYMENT_REQUIRED:
-        raise ProviderError("credit", f"Your {name} credit is too low for this model.")
-    if status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE:
-        raise ProviderError("too_long", f"This is too long for your {name} limit.")
-    if status == HTTPStatus.TOO_MANY_REQUESTS and metadata.get("limit_source") == "upstream_provider_shared_pool":
-        raise ProviderError("busy", f"The chosen {name} model is overloaded right now.")
-    if status == HTTPStatus.TOO_MANY_REQUESTS:
-        wait = r.headers.get("retry-after", "")
-        raise ProviderError(
-            "rate_limit",
-            f"{name}'s limit is used up" + (f" for about {-(-int(wait) // 60)} min." if wait.isdigit() else "."),
-        )
-    detail = str(metadata.get("raw") or error.get("message"))[:200]
-    raise ProviderError(
-        "bad_request" if status == HTTPStatus.BAD_REQUEST else "provider",
-        f"{name} returned an error ({status}). {detail}",
-    )
+    raise refusal(name, error.get("code") if r.ok else r.status_code, error, r.headers)
 
 
 def download_audio(video, folder):
@@ -443,8 +475,7 @@ header{{display:flex;gap:20px;align-items:center;flex-wrap:wrap}}header img{{wid
 header div{{flex:1 1 300px}}h1{{font-size:26px;line-height:1.3;margin:0 0 6px}}h2{{font-size:20px;margin:40px 0 8px}}h3{{font-size:17px;margin:24px 0 4px}}
 a{{color:var(--acc)}}.meta{{color:var(--mut);margin:0}}details+.meta{{margin-top:24px;font-size:.85em}}.tldr{{font-size:20px;margin:28px 0}}
 ul{{margin:0;padding-left:22px}}li{{margin:6px 0}}.t{{font-size:.85em;font-weight:400;font-variant-numeric:tabular-nums}}
-details{{margin-top:40px;border-top:1px solid var(--line);padding-top:16px}}summary{{cursor:pointer;font-weight:600}}
-{READER.with_suffix(".css").read_text("utf-8")}</style></head><body><main>
+details{{margin-top:40px;border-top:1px solid var(--line);padding-top:16px}}summary{{cursor:pointer;font-weight:600}}</style></head><body><main>
 <header><a href="{watch}"><img src="https://i.ytimg.com/vi/{video['id']}/mqdefault.jpg" alt="Watch on YouTube"></a>
 <div><h1><a href="{watch}">{e(video['title'])}</a></h1><p class="meta">{e(video['channel'])}, {clock(video['duration'])}</p></div></header>
 <p class="tldr">{e(summary['tldr'])}</p>
@@ -452,7 +483,7 @@ details{{margin-top:40px;border-top:1px solid var(--line);padding-top:16px}}summ
 <h2>Sections</h2>{sections}
 <details><summary>Full transcript</summary><div lang="">{transcript}</div></details>
 <p class="meta">Summary by {e(model)}, from {e(origin)}.</p>
-</main><script type="module">{READER.read_text("utf-8")}</script></body></html>"""
+</main></body></html>"""
 
 
 def transcribe_audio(video, settings, send):
@@ -539,6 +570,7 @@ def run_job(request, send):
 
 def save_result(vid, result):
     """Keep finished summaries in the temp folder, and drop every file of all but the newest videos."""
+    shutil.rmtree(audio_folder(vid), ignore_errors=True)  # it reads the summary this one replaces
     (OUT / f"{vid}.summary.json").write_text(json.dumps(result, ensure_ascii=False), "utf-8")
     newest = {}
     for file in OUT.iterdir():
@@ -547,6 +579,7 @@ def save_result(vid, result):
     for old in sorted(newest, key=newest.get, reverse=True)[KEEP_VIDEOS:]:
         for suffix in ("html", "json", "summary.json"):
             (OUT / f"{old}.{suffix}").unlink(missing_ok=True)
+        shutil.rmtree(audio_folder(old), ignore_errors=True)
 
 
 def load_result(vid):
@@ -556,11 +589,165 @@ def load_result(vid):
         return {"type": "none"}
 
 
-def open_page(vid):
+def saved_page(vid):
     page = OUT / f"{vid}.html"
     if not re.fullmatch(r"[\w-]{11}", vid) or not page.exists():
         raise JobError("no_page", "The page is no longer in the temp folder. Summarize the video again.")
-    webbrowser.open(page.as_uri())
+    return page
+
+
+def send_sliced(send, message, data):
+    for start in range(0, len(data), SLICE):
+        send({**message, "data": data[start : start + SLICE], "last": start + SLICE >= len(data)})
+
+
+def audio_folder(vid):
+    return OUT / f"{vid}.audio"
+
+
+def speech_request(speech, key, text):
+    """Returns (url, headers, body) for one recording."""
+    model, voice = speech["model"], speech["voice"]
+    if speech["service"] == "fish":
+        return (
+            "https://api.fish.audio/v1/tts",
+            {"Authorization": f"Bearer {key}", "model": model},
+            {"text": text, "reference_id": voice, "format": "mp3", "mp3_bitrate": 128},
+        )
+    if speech["service"] == "elevenlabs":
+        return (
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128",
+            {"xi-api-key": key},
+            {"text": text, "model_id": model},
+        )
+    return (
+        PROVIDERS["openrouter"]["url"] + "/audio/speech",
+        {"Authorization": f"Bearer {key}"},
+        {"model": model, "input": text, "voice": voice, "response_format": "pcm"},  # the one format HeyGen has
+    )
+
+
+def speech_refusal(name, reply):
+    try:
+        body = reply.json()
+    except ValueError:
+        body = {}
+    error = body.get("error") or body.get("detail") or body
+    error = error if isinstance(error, dict) else {"message": error}
+    # ElevenLabs answers 401 for more than a wrong key.
+    if error.get("status") == "quota_exceeded":
+        return ProviderError("credit", f"Your {name} credit is too low for this text.")
+    if error.get("status") == "missing_permissions":
+        return ProviderError("bad_key", f"{name} refused the API key in settings. {error.get('message')}")
+    return refusal(name, error.get("code") if reply.ok else reply.status_code, error, reply.headers)
+
+
+def record(speech, key, text):
+    """Ask a speech service to read the text. Returns (audio, file extension)."""
+    import requests  # noqa: PLC0415 - slow to load, see ydl
+
+    name = SPEECH[speech["service"]]
+    url, headers, body = speech_request(speech, key, text)
+    try:
+        r = requests.post(url, headers=headers, json=body, timeout=(15, 300))
+    except requests.RequestException as e:
+        raise ProviderError("network", f"{name} didn't reply.") from e
+    kind = r.headers.get("content-type", "")
+    if not r.ok or "json" in kind:
+        raise speech_refusal(name, r)
+    if not r.content:
+        raise ProviderError("provider", f"{name} sent no audio.")
+    return (to_wav(r.content, kind), ".wav") if "pcm" in kind else (r.content, ".mp3")
+
+
+def to_wav(pcm, kind):
+    """Browsers can't play raw samples. Their format is in the content type, such as "audio/pcm;rate=44100;channels=1"."""
+    found = dict(re.findall(r"(rate|channels)=(\d+)", kind))
+    file = io.BytesIO()
+    with wave.open(file, "wb") as w:
+        w.setnchannels(int(found.get("channels", 1)))
+        w.setsampwidth(2)
+        w.setframerate(int(found.get("rate", 24000)))
+        w.writeframes(pcm)
+    return file.getvalue()
+
+
+def check_credits(key, needed):
+    """Stop before spending credits on a summary ElevenLabs can't finish. Its models here cost one per character."""
+    import requests  # noqa: PLC0415 - slow to load, see ydl
+
+    try:
+        r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
+        account = r.json()
+        left = account["character_limit"] - account["character_count"]
+    except (requests.RequestException, KeyError):
+        return  # the key may not be allowed to read this, and ElevenLabs refuses on its own when credits run out
+    if needed > left:
+        raise ProviderError("credit", f"This needs {needed:,} ElevenLabs credits and {left:,} are left.")
+
+
+def saved_recording(folder, speech, text):
+    """Returns (path without its extension, the saved file or None)."""
+    parts = [speech["service"], speech["model"], speech["voice"], text]
+    path = folder / hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:32]
+    return path, next((file for kind in MIME if (file := path.with_suffix(kind)).exists()), None)
+
+
+def make_recording(speech, key, text, path):
+    audio, kind = record(speech, key, text)
+    unfinished = path.with_suffix(".part")  # closing the page can stop the helper halfway through a write
+    unfinished.write_bytes(audio)
+    return unfinished.replace(path.with_suffix(kind))
+
+
+def make_recordings(speech, texts, folder, send):
+    """Have one service read every text, reusing what it read before. Returns the files in order."""
+    service = speech["service"]
+    key = check_key(SPEECH[service], speech["key"])
+    paths, files = zip(*(saved_recording(folder, speech, text) for text in texts), strict=True)
+    files, failures = list(files), []
+    missing = [i for i, file in enumerate(files) if not file]
+    if missing and service == "elevenlabs":
+        check_credits(key, sum(len(texts[i]) for i in missing))
+
+    def report():
+        send({"type": "speech", "service": service, "ready": sum(map(bool, files)), "total": len(texts)})
+
+    def make(i):
+        if failures:
+            return None
+        try:
+            return make_recording(speech, key, texts[i], paths[i])
+        except ProviderError as e:
+            failures.append(e)
+
+    report()
+    with ThreadPoolExecutor(SPEECH_AT_ONCE) as pool:
+        jobs = {pool.submit(make, i): i for i in missing}
+        for job in as_completed(jobs):  # messages are only sent from this thread, so they can't mix
+            i = jobs[job]
+            files[i] = job.result()
+            if files[i]:
+                send({"type": "used", "service": service, "characters": len(texts[i])})
+                report()
+    if failures:
+        if failures[0].code == "rate_limit":
+            send({"type": "refused", "service": service, "retrySeconds": failures[0].retry})
+        raise failures[0]
+    return files
+
+
+def speak(request, send):
+    folder = audio_folder(saved_page(request["id"]).stem)
+    folder.mkdir(exist_ok=True)
+    choices = request["speech"]  # the primary service, then the fallback if there is one
+    files, failures = first_success(choices, lambda speech: make_recordings(speech, request["texts"], folder, send))
+    if files is None:
+        raise JobError(failures[0].code, " ".join(map(str, failures)))
+    for part, file in enumerate(files):
+        data = base64.b64encode(file.read_bytes()).decode()
+        send_sliced(send, {"type": "audio", "part": part, "mime": MIME[file.suffix]}, data)
+    send({"type": "spoken", "service": choices[len(failures)]["service"], "notes": [str(e) for e in failures]})
 
 
 def exit_when_cancelled():
@@ -581,12 +768,13 @@ def main():
 
     size = struct.unpack("=I", sys.stdin.buffer.read(4))[0]
     request = json.loads(sys.stdin.buffer.read(size))
-    if request["type"] == "summarize":
+    if request["type"] in {"summarize", "speak"}:
         threading.Thread(target=exit_when_cancelled, daemon=True).start()
     try:
-        if request["type"] == "open":
-            open_page(request["id"])
-            send({"type": "opened"})
+        if request["type"] == "page":
+            send_sliced(send, {"type": "page"}, saved_page(request["id"]).read_text("utf-8"))
+        elif request["type"] == "speak":
+            speak(request, send)
         elif request["type"] == "load":
             send(load_result(request["id"]))
         else:

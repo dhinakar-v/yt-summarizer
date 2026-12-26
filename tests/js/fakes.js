@@ -40,12 +40,13 @@ export function fakeChrome({ tab, local = {}, session = {} } = {}) {
     action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn(), setBadgeTextColor: vi.fn() },
     sidePanel: { setPanelBehavior: vi.fn() },
     scripting: { executeScript: vi.fn() },
-    tabs: { query: vi.fn(async () => chrome.tab ? [chrome.tab] : []), onActivated: event(), onUpdated: event() },
+    tabs: { query: vi.fn(async () => chrome.tab ? [chrome.tab] : []), onActivated: event(), onUpdated: event(), create: vi.fn() },
     storage: { local: storageArea(local, changed, "local"), session: storageArea(session, changed, "session"), onChanged: changed },
     runtime: {
       lastError: undefined,
       onMessage: event(),
       openOptionsPage: vi.fn(),
+      getURL: (path) => `chrome-extension://test/${path}`,
       sendMessage: vi.fn(async () => undefined),
       sendNativeMessage: vi.fn(async () => ({ type: "none" })),
       connectNative: vi.fn(() => {
@@ -68,7 +69,7 @@ export async function openPage(name) {
     const file = node.getAttribute("src") ?? node.getAttribute("href");
     if (!existsSync(resolve(EXTENSION, file))) throw new Error(`${name} links to a missing file: ${file}`);
   }
-  await runScript(document.querySelector("script").getAttribute("src"));
+  await runScript(document.querySelector("script[src]").getAttribute("src"));
 }
 
 /** Each call runs the script afresh, as a page load or worker start does. */

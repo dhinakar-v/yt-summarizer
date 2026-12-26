@@ -6,7 +6,16 @@ const OPENROUTER = "https://openrouter.ai/api/v1";
 const free = { prompt: "0", completion: "0" }, paid = { prompt: "0.1", completion: "0.2" };
 const model = (id, pricing, context_length = 128000, output_modalities = ["text"]) =>
   ({ id, pricing, context_length, architecture: { output_modalities } });
+const speaks = (id, voice) => ({ id, output_modalities: [{ type: "speech", supported_parameters: { voice } }] });
+const FISH_VOICES = "https://api.fish.audio/model?language=en&sort_by=score&page_size=40&source=voice_design&source=licensed";
+const ELEVEN = "https://api.elevenlabs.io/v1", SARAH = "933563129e564b19a115bedd57b7406a", RESETS = new Date(2027, 0, 19, 5, 30).getTime();
 const PAGES = {
+  [`${OPENROUTER}/audio/speech/models`]: { data: [speaks("heygen/heygen-voice-1-turbo:free", { type: "enum", values: ["nadine", "bram"] }),
+    speaks("no-list:free", { type: "unknown" }), speaks("paid/voice", { type: "enum", values: ["x"] })] },
+  [FISH_VOICES]: { items: [{ _id: SARAH, title: "Sarah", tags: ["female", "young", "soft", "breathy"] }, { _id: "e1", title: "Ethan", tags: [] }] },
+  "https://api.fish.audio/wallet/self/api-credit": { credit: "0" },
+  [`${ELEVEN}/voices`]: { voices: [{ voice_id: "EXAVITQu4vr4xnSDxMaL", name: "Sarah - Mature" }, { voice_id: "r1", name: "Roger" }] },
+  [`${ELEVEN}/user/subscription`]: { character_count: 474, character_limit: 10000, next_character_count_reset_unix: RESETS / 1000 },
   [GROQ]: { data: [{ id: "whisper-large-v3", context_window: 448 }, { id: "openai/gpt-oss-120b", context_window: 131072 },
     { id: "gpt-oss-safeguard", context_window: 131072 }, { id: "tiny", context_window: 8000 }] },
   [`${OPENROUTER}/models?output_modalities=transcription`]: { data: [model("a/speech", paid), model("a/speech:batch", paid)] },
@@ -28,6 +37,7 @@ async function open(local = {}, statuses = {}, usage = {}) {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const status = statuses[url] ?? 200;
     if (status === "offline") throw new TypeError("Failed to fetch");
+    if (status.body) return new Response(JSON.stringify(status.body), { status: status.status });
     return new Response(JSON.stringify(url === `${OPENROUTER}/key` ? usage : PAGES[url]), { status });
   }));
   await openPage("options.html");
@@ -158,7 +168,7 @@ test("a provider without a key has no limits line", async () => {
   await open({ [GPT]: { at: Date.now(), tokensPerMinute: 8000 } });
   await new Promise((r) => setTimeout(r));
   for (const line of document.querySelectorAll("[id$=Limits]")) expect(line.textContent).toBe("");
-  expect(document.querySelectorAll("[id$=Limits]")).toHaveLength(4);
+  expect(document.querySelectorAll("[id$=Limits]")).toHaveLength(7);
 });
 
 const pick = (id, value) => {
@@ -285,4 +295,113 @@ test("times use am and pm whatever the browser's language prefers", async () => 
   await says("groqModelLimits", "89 of 100 daily requests left");
   expect($("groqModelLimits").textContent).toMatch(/Resets 26 Dec, 11:26\spm GMT.*Last checked 26 Dec, 8:47\spm/);
   vi.restoreAllMocks();
+});
+
+const VOICE_KEYS = { fishKey: "fish-key", elevenlabsKey: "eleven-key", openrouterKey: "or-key" };
+const choicesOf = (id) => [...$(id).options].map((o) => [o.value, o.disabled]);
+const label = (id) => document.querySelector(`label[for=${id}]`).textContent;
+
+test("any of the three services can be the primary or the fallback, and picking the fallback as primary swaps them", async () => {
+  await open({ ...VOICE_KEYS, listenFallback: "elevenlabs" });
+  expect(choicesOf("listenPrimary").map(([id]) => id)).toEqual(["fish", "elevenlabs", "openrouter"]);
+  expect(choicesOf("listenFallback")).toEqual([["none", false], ["fish", true], ["elevenlabs", false], ["openrouter", false]]);
+  await says("listenStatus", "Fish Audio reads your summaries. If it fails or hits a limit, ElevenLabs reads the whole summary instead.");
+  expect([label("fishSpeechModel"), label("elevenlabsSpeechModel"), label("openrouterSpeechModel")])
+    .toEqual(["Fish Audio model (primary)", "ElevenLabs model (fallback)", "OpenRouter model (not used)"]);
+  pick("listenPrimary", "elevenlabs");
+  await says("listenStatus", "ElevenLabs reads your summaries. If it fails or hits a limit, Fish Audio");
+  expect(chrome.storage.local.data).toMatchObject({ listenPrimary: "elevenlabs", listenFallback: "fish" });
+  expect($("listenFallback").value).toBe("fish");
+  pick("listenPrimary", "openrouter");
+  await says("listenStatus", "OpenRouter reads your summaries. If it fails or hits a limit, Fish Audio");
+  pick("listenFallback", "none");
+  await says("listenStatus", "OpenRouter reads your summaries. There is no fallback.");
+  expect(chrome.storage.local.data.listenFallback).toBe("none");
+});
+
+test("chosen voice services without a key are pointed out until one is added", async () => {
+  await open({ listenFallback: "elevenlabs" });
+  await says("listenStatus", "Add a key above for Fish Audio and ElevenLabs.");
+  expect($("listenStatus").className).toContain("bad");
+  saveKey("fish", "sk-fish-abcdefghijklmnop1234");
+  await says("listenStatus", "Add a key above for ElevenLabs.");
+  expect(field("fish").querySelector(".masked").textContent).toBe("sk-fish-••••••••1234");
+  await says("fishStatus", "Fish Audio accepted this key.");
+});
+
+test("each service lists its free models and its voices, and the choice is saved", async () => {
+  await open(VOICE_KEYS);
+  await vi.waitFor(() => expect($("fishVoice").options).toHaveLength(2));
+  const listed = (id) => [...$(id).options].map((o) => o.textContent);
+  expect(listed("fishVoice")).toEqual(["Sarah (female, young, soft)", "Ethan"]);
+  expect(listed("elevenlabsVoice")).toEqual(["Sarah - Mature", "Roger"]);
+  expect(listed("openrouterVoice")).toEqual(["Nadine", "Bram"]);
+  expect(listed("fishSpeechModel")).toEqual(["s3-pro-free"]);
+  expect(listed("elevenlabsSpeechModel")).toEqual(["eleven_v4", "eleven_v3", "eleven_multilingual_v2"]);
+  expect(listed("openrouterSpeechModel")).toEqual(["heygen/heygen-voice-1-turbo:free"]);
+  pick("fishVoice", "e1");
+  expect(chrome.storage.local.data.fishVoice).toBe("e1");
+  expect(fetch).toHaveBeenCalledWith(`${ELEVEN}/voices`, { headers: { "xi-api-key": "eleven-key" } });
+});
+
+test("voices need a key, except OpenRouter's, and a missing or unreadable list is explained", async () => {
+  await open();
+  await says("fishVoiceStatus", "Add a Fish Audio key to see its voices.");
+  await vi.waitFor(() => expect($("openrouterVoice").options).toHaveLength(2));
+  await open({ ...VOICE_KEYS, fishVoice: "gone" }, { [`${ELEVEN}/voices`]: 500 });
+  await says("fishVoiceStatus", "Fish Audio no longer lists this voice. Pick another one.");
+  expect($("fishVoice").value).toBe("gone");
+  await says("elevenlabsVoiceStatus", "Couldn't load the voices from ElevenLabs. Reload this page to try again.");
+});
+
+const denied = { status: 401, body: { detail: { status: "missing_permissions", message: "x" } } };
+
+test("an ElevenLabs key with few permissions still gets the standard voices, and is told what to allow", async () => {
+  await open(VOICE_KEYS, { [`${ELEVEN}/user/subscription`]: denied });
+  const { getMockImplementation } = fetch, answer = getMockImplementation.call(fetch);
+  fetch.mockImplementation((url, options = {}) => url === `${ELEVEN}/voices` && options.headers
+    ? new Response(JSON.stringify(denied.body), { status: 401 }) : answer(url, options));
+  saveKey("elevenlabs", "sk_abcdefghijklmnop5678");
+  await says("elevenlabsStatus", "This key can't read your credits. In ElevenLabs, set its User permission to Access.");
+  await says("elevenlabsSpeechModelLimits", "This key can't read your credits.");
+  await vi.waitFor(() => expect($("elevenlabsVoice").options).toHaveLength(2));
+});
+
+test("each voice service shows its usage, limit and reset", async () => {
+  at(today(9, 4));
+  const day = new Date().toDateString();
+  await open({ ...VOICE_KEYS, "speechUsage:fish": { day, requests: 12, characters: 5300 }, "speechUsage:openrouter": { day: "Fri Dec 25 2026", requests: 3, characters: 9 } },
+    {}, { data: USAGE });
+  await says("fishSpeechModelLimits", "12 recordings and 5,300 characters today in this browser. Fish Audio doesn't publish a limit or a reset time for its free model.");
+  await says("elevenlabsSpeechModelLimits", "9,526 of 10,000 credits left, and each character uses one. Resets ");
+  expect($("elevenlabsSpeechModelLimits").textContent).toMatch(/19.*5:30.*GMT.*0 recordings and 0 characters today/);
+  await says("openrouterSpeechModelLimits", "38 of 50 daily requests left, shared by all free models. Resets ");
+  expect($("openrouterSpeechModelLimits").textContent).toContain("0 recordings and 0 characters today");
+  await chrome.storage.local.set({ "speechUsage:fish": { day, requests: 13, characters: 6000 } });
+  await says("fishSpeechModelLimits", "13 recordings and 6,000 characters");
+});
+
+test("a voice service's refusal shows when to try again, and used-up credits stand out", async () => {
+  at(today(9, 4));
+  const local = { ...VOICE_KEYS, "speechUsage:fish": { day: new Date().toDateString(), requests: 1, characters: 5, refusedAt: today(9, 3), retrySeconds: 120 } };
+  await open(local, { [`${ELEVEN}/user/subscription`]: { status: 200, body: { character_count: 10000, character_limit: 10000, next_character_count_reset_unix: RESETS / 1000 } } });
+  await says("fishSpeechModelLimits", "Limit reached. Try again after ");
+  expect($("fishSpeechModelLimits").textContent).toMatch(/after .*9:05/);
+  expect($("fishSpeechModelLimits").className).toContain("bad");
+  await says("elevenlabsSpeechModelLimits", "0 of 10,000 credits left");
+  expect($("elevenlabsSpeechModelLimits").className).toContain("bad");
+  at(today(9, 6));
+  await open(local, { [`${ELEVEN}/user/subscription`]: "offline" });
+  await says("fishSpeechModelLimits", "Last refused for its limit ");
+  expect($("fishSpeechModelLimits").textContent).toContain("1 recording and 5 characters today");
+  expect($("fishSpeechModelLimits").className).not.toContain("bad");
+  await says("elevenlabsSpeechModelLimits", "Couldn't load your usage from ElevenLabs. Reload this page to try again.");
+});
+
+test("deleting a voice service's key clears its limits", async () => {
+  await open(VOICE_KEYS);
+  await says("elevenlabsSpeechModelLimits", "credits left");
+  vi.stubGlobal("confirm", () => true);
+  field("elevenlabs").querySelector(".delete").click();
+  await vi.waitFor(() => expect($("elevenlabsSpeechModelLimits").textContent).toBe(""));
 });
