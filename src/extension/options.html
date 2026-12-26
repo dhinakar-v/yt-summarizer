@@ -10,15 +10,15 @@
   <h2>API keys</h2>
   <div class="field key" data-provider="groq">
     <label for="groqKey">Groq</label>
-    <form class="row add" hidden><input id="groqKey" type="password" placeholder="Paste your Groq key" autocomplete="off" spellcheck="false"><button class="small-button" aria-label="Save key for Groq">Save key</button></form>
-    <div class="row saved" hidden><code class="masked"></code><button class="small-button test" aria-label="Test key for Groq">Test key</button><button class="small-button delete" aria-label="Delete key for Groq">Delete</button></div>
+    <form class="row add" hidden><input id="groqKey" type="password" placeholder="Paste your Groq key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for Groq">Save key</button></form>
+    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for Groq">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for Groq">Delete</button></div>
     <p class="status" id="groqStatus" role="status"></p>
     <p class="status">Fast, with a small free limit. <a href="https://console.groq.com/keys" target="_blank">Manage your Groq keys</a></p>
   </div>
   <div class="field key" data-provider="openrouter">
     <label for="openrouterKey">OpenRouter</label>
-    <form class="row add" hidden><input id="openrouterKey" type="password" placeholder="Paste your OpenRouter key" autocomplete="off" spellcheck="false"><button class="small-button" aria-label="Save key for OpenRouter">Save key</button></form>
-    <div class="row saved" hidden><code class="masked"></code><button class="small-button test" aria-label="Test key for OpenRouter">Test key</button><button class="small-button delete" aria-label="Delete key for OpenRouter">Delete</button></div>
+    <form class="row add" hidden><input id="openrouterKey" type="password" placeholder="Paste your OpenRouter key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for OpenRouter">Save key</button></form>
+    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for OpenRouter">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for OpenRouter">Delete</button></div>
     <p class="status" id="openrouterStatus" role="status"></p>
     <p class="status">Has free models, which can be busy, and paid ones. <a href="https://openrouter.ai/settings/keys" target="_blank">Manage your OpenRouter keys</a></p>
   </div>

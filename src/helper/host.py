@@ -2,7 +2,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["yt-dlp[default]", "requests"]
 # ///
-"""Brave starts this for one job over native messaging; it exits when the job ends.
+"""
+Brave starts this for one job over native messaging; it exits when the job ends.
 
 In:  {type: "summarize", url, language, source: "audio" | "captions", transcript?, settings}
      or {type: "open", id}  or  {type: "load", id}
@@ -10,6 +11,7 @@ In:  {type: "summarize", url, language, source: "audio" | "captions", transcript
 Out: {type: "progress", step, source?}, then {type: "done", video, summary, source, transcriber, model, notes} or {type: "error", code, message, video?}
      "open" answers {type: "opened"}. "load" answers the saved {type: "done", request, ...} or {type: "none"}.
 """
+
 import html
 import json
 import os
@@ -20,15 +22,27 @@ import sys
 import tempfile
 import threading
 import webbrowser
+from http import HTTPStatus
 from pathlib import Path
 
 MAX_AUDIO_SECONDS = 30 * 60  # for every provider
 MAX_UPLOAD_BYTES = 25_000_000
 KEEP_VIDEOS = 50
+LONG_SEGMENT_SECONDS = 60  # a transcription segment over this is split up
+SHORT_SEGMENT_SECONDS = 10  # length of the pieces it is split into
+SHORT_VIDEO_MINUTES = 5  # videos under this get fewer takeaways
 OUT = Path(tempfile.gettempdir()) / "yt-summarize"
 LANGUAGES = {
-    "English": "en", "Hindi": "hi", "Tamil": "ta", "Telugu": "te", "Kannada": "kn",
-    "Malayalam": "ml", "Bengali": "bn", "Marathi": "mr", "Gujarati": "gu", "Punjabi": "pa",
+    "English": "en",
+    "Hindi": "hi",
+    "Tamil": "ta",
+    "Telugu": "te",
+    "Kannada": "kn",
+    "Malayalam": "ml",
+    "Bengali": "bn",
+    "Marathi": "mr",
+    "Gujarati": "gu",
+    "Punjabi": "pa",
 }
 PROVIDERS = {
     "groq": {"name": "Groq", "url": "https://api.groq.com/openai/v1"},
@@ -45,7 +59,8 @@ TEXT, TIME = {"type": "string"}, {"type": ["integer", "null"]}
 SUMMARY_SCHEMA = strict_object(
     tldr=TEXT,
     takeaways={"type": "array", "items": strict_object(text=TEXT, t=TIME)},
-    sections={"type": "array", "items": strict_object(title=TEXT, t=TIME, points={"type": "array", "items": TEXT})})
+    sections={"type": "array", "items": strict_object(title=TEXT, t=TIME, points={"type": "array", "items": TEXT})},
+)
 JSON_SHAPE = """
 Reply with only this JSON object:
 {"tldr": "...", "takeaways": [{"text": "...", "t": 12}], "sections": [{"title": "...", "t": 0, "points": ["..."]}]}"""
@@ -62,8 +77,11 @@ class ProviderError(JobError):
 
 
 def video_id(url):
-    m = re.match(r"https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|live/|embed/)|youtu\.be/)"
-                 r"([\w-]{11})(?![\w-])", url)
+    m = re.match(
+        r"https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|live/|embed/)|youtu\.be/)"
+        r"([\w-]{11})(?![\w-])",
+        url,
+    )
     if not m:
         raise JobError("bad_url", "This isn't a YouTube video page.")
     return m[1]
@@ -75,30 +93,40 @@ def parse_transcript(text):
     lines = [line.strip() for line in text.splitlines()]
     segments, now = [], None
     for i, line in enumerate(lines):
+        text = line
         is_cue_number = line.isdigit() and i + 1 < len(lines) and "-->" in lines[i + 1]
         if not line or line == "WEBVTT" or is_cue_number:
             continue
         if m := stamp.fullmatch(line):
             now = int(m[1] or 0) * 3600 + int(m[2]) * 60 + int(m[3])
-            line = m[4]
-        if line:
-            segments.append({"t": now, "text": line})
+            text = m[4]
+        if text:
+            segments.append({"t": now, "text": text})
     if not segments:
         raise JobError("empty", "That transcript is empty.")
     return segments
 
 
 def ydl(**options):
-    import yt_dlp
+    import yt_dlp  # noqa: PLC0415 - slow to load, and opening a saved summary doesn't need it
+
     node = shutil.which("node")
-    return yt_dlp.YoutubeDL({
-        "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
-        "socket_timeout": 15,
-        "js_runtimes": {"node": {"path": node}} if node else {"deno": {}}, **options})
+    return yt_dlp.YoutubeDL(
+        {
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "noplaylist": True,
+            "socket_timeout": 15,
+            "js_runtimes": {"node": {"path": node}} if node else {"deno": {}},
+            **options,
+        },
+    )
 
 
 def fetch_video(vid):
-    from yt_dlp.utils import DownloadError
+    from yt_dlp.utils import DownloadError  # noqa: PLC0415 - see ydl
+
     try:
         with ydl() as y:
             info = y.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
@@ -106,8 +134,12 @@ def fetch_video(vid):
         raise JobError("youtube", f"Couldn't read this video. {clean(e)}") from e
     if info.get("is_live") or not info.get("duration"):
         raise JobError("live", "Live and upcoming videos can't be summarized yet.")
-    video = {"id": vid, "title": info["title"], "channel": info.get("channel") or info.get("uploader") or "",
-             "duration": int(info["duration"])}
+    video = {
+        "id": vid,
+        "title": info["title"],
+        "channel": info.get("channel") or info.get("uploader") or "",
+        "duration": int(info["duration"]),
+    }
     return video, caption_url(info)
 
 
@@ -118,8 +150,11 @@ def caption_url(info):
     spoken = info.get("language") or next((k[:-5] for k in auto if k.endswith("-orig")), "en")
     base = spoken.split("-")[0]
     same_language = [k for k in manual if k.split("-")[0] == base]
-    tracks = ([manual[k] for k in same_language] + [auto[k] for k in (f"{spoken}-orig", spoken, base) if k in auto]
-              + list(manual.values()))
+    tracks = (
+        [manual[k] for k in same_language]
+        + [auto[k] for k in (f"{spoken}-orig", spoken, base) if k in auto]
+        + list(manual.values())
+    )
     return next((f["url"] for track in tracks for f in track if f.get("ext") == "json3"), None)
 
 
@@ -130,11 +165,14 @@ def fetch_captions(url):
     try:
         with ydl() as y:
             events = json.loads(y.urlopen(url).read()).get("events", [])
-    except Exception as e:  # yt-dlp raises many network error types; the caller offers the paste box instead
+    # yt-dlp raises many network error types, and the caller offers the paste box instead.
+    except Exception as e:  # noqa: BLE001
         print(f"captions failed: {e}", file=sys.stderr)
         return []
-    lines = [(e.get("tStartMs", 0) // 1000, " ".join("".join(s.get("utf8", "") for s in e.get("segs", [])).split()))
-             for e in events]
+    lines = [
+        (e.get("tStartMs", 0) // 1000, " ".join("".join(s.get("utf8", "") for s in e.get("segs", [])).split()))
+        for e in events
+    ]
     return [{"t": t, "text": text} for t, text in lines if text]
 
 
@@ -151,7 +189,7 @@ def api_key(settings, provider):
     return key
 
 
-def with_fallback(primary, settings, attempt):
+def with_fallback(primary, attempt):
     """Try the primary provider, then the other one. Returns (attempt's result, notes on what failed)."""
     failures = []
     for provider in sorted(PROVIDERS, key=lambda p: p != primary):
@@ -167,11 +205,16 @@ def with_fallback(primary, settings, attempt):
 
 def post(provider, path, settings, **request):
     """Call a provider, turning each failure into a message the user can act on."""
-    import requests
+    import requests  # noqa: PLC0415 - slow to load, see ydl
+
     name, key = PROVIDERS[provider]["name"], api_key(settings, provider)
     try:
-        r = requests.post(PROVIDERS[provider]["url"] + path, headers={"Authorization": f"Bearer {key}"},
-                          timeout=(15, 180), **request)
+        r = requests.post(
+            PROVIDERS[provider]["url"] + path,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=(15, 180),
+            **request,
+        )
         body = r.json()
     except requests.JSONDecodeError:
         body = {}
@@ -183,24 +226,30 @@ def post(provider, path, settings, **request):
     # OpenRouter can report an upstream failure inside a 200 reply.
     error = error if isinstance(error, dict) else {"message": error or r.reason}
     status, metadata = error.get("code") if r.ok else r.status_code, error.get("metadata") or {}
-    if status == 401:
+    if status == HTTPStatus.UNAUTHORIZED:
         raise ProviderError("bad_key", f"{name} rejected the API key in settings.")
-    if status == 402:
+    if status == HTTPStatus.PAYMENT_REQUIRED:
         raise ProviderError("credit", f"Your {name} credit is too low for this model.")
-    if status == 413:
+    if status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE:
         raise ProviderError("too_long", f"This is too long for your {name} limit.")
-    if status == 429 and metadata.get("limit_source") == "upstream_provider_shared_pool":
+    if status == HTTPStatus.TOO_MANY_REQUESTS and metadata.get("limit_source") == "upstream_provider_shared_pool":
         raise ProviderError("busy", f"The chosen {name} model is overloaded right now.")
-    if status == 429:
+    if status == HTTPStatus.TOO_MANY_REQUESTS:
         wait = r.headers.get("retry-after", "")
-        raise ProviderError("rate_limit", f"{name}'s limit is used up"
-                                          + (f" for about {-(-int(wait) // 60)} min." if wait.isdigit() else "."))
+        raise ProviderError(
+            "rate_limit",
+            f"{name}'s limit is used up" + (f" for about {-(-int(wait) // 60)} min." if wait.isdigit() else "."),
+        )
     detail = str(metadata.get("raw") or error.get("message"))[:200]
-    raise ProviderError("bad_request" if status == 400 else "provider", f"{name} returned an error ({status}). {detail}")
+    raise ProviderError(
+        "bad_request" if status == HTTPStatus.BAD_REQUEST else "provider",
+        f"{name} returned an error ({status}). {detail}",
+    )
 
 
 def download_audio(video, folder):
-    from yt_dlp.utils import DownloadError
+    from yt_dlp.utils import DownloadError  # noqa: PLC0415 - see ydl
+
     try:
         with ydl(format="ba[abr<=80]/ba", outtmpl=str(Path(folder) / "audio.%(ext)s")) as y:
             y.extract_info(f"https://www.youtube.com/watch?v={video['id']}")
@@ -218,8 +267,14 @@ def transcribe(provider, settings, audio):
 
     def ask(**options):
         with audio.open("rb") as f:
-            return post(provider, "/audio/transcriptions", settings,
-                        files={"file": (audio.name, f)}, data={"model": model, **options})
+            return post(
+                provider,
+                "/audio/transcriptions",
+                settings,
+                files={"file": (audio.name, f)},
+                data={"model": model, **options},
+            )
+
     try:
         body = ask(**{"response_format": "verbose_json", "timestamp_granularities[]": ["segment", "word"]})
     except ProviderError as e:
@@ -235,10 +290,10 @@ def transcribe(provider, settings, audio):
 def read_transcription(body):
     """Some models return one huge segment, so rebuild short ones from the word times when needed."""
     segments, words = body.get("segments") or [], body.get("words") or []
-    if words and any(s["end"] - s["start"] > 60 for s in segments):
+    if words and any(s["end"] - s["start"] > LONG_SEGMENT_SECONDS for s in segments):
         segments = []
         for w in words:
-            if segments and w["start"] - segments[-1]["start"] < 10:
+            if segments and w["start"] - segments[-1]["start"] < SHORT_SEGMENT_SECONDS:
                 segments[-1]["text"] += " " + w["word"].strip()
             else:
                 segments.append({"start": w["start"], "text": w["word"].strip()})
@@ -251,7 +306,7 @@ def read_transcription(body):
 def parse_summary(text, duration):
     """Check a model's reply against the summary shape. Models without strict JSON support can get it wrong."""
     try:
-        data = json.loads(text[text.index("{"):text.rindex("}") + 1])
+        data = json.loads(text[text.index("{") : text.rindex("}") + 1])
 
         def time(t):
             return int(t) if isinstance(t, (int, float)) and 0 <= t <= duration else None
@@ -259,8 +314,11 @@ def parse_summary(text, duration):
         summary = {
             "tldr": str(data["tldr"]).strip(),
             "takeaways": [{"text": str(x["text"]), "t": time(x.get("t"))} for x in data["takeaways"]],
-            "sections": [{"title": str(x["title"]), "t": time(x.get("t")), "points": [str(p) for p in x["points"]]}
-                         for x in data["sections"]]}
+            "sections": [
+                {"title": str(x["title"]), "t": time(x.get("t")), "points": [str(p) for p in x["points"]]}
+                for x in data["sections"]
+            ],
+        }
     except (ValueError, KeyError, TypeError, AttributeError):
         summary = {}
     if not all(summary.get(part) for part in ("tldr", "takeaways", "sections")):
@@ -271,12 +329,17 @@ def parse_summary(text, duration):
 def summary_messages(video, segments, language):
     minutes = video["duration"] / 60
     rules = RULES.read_text("utf-8")
-    for name, value in {"language": language, "takeaways": "5 to 7" if minutes >= 5 else "2 to 4",
-                        "sections": str(min(12, max(1, round(minutes / 3))))}.items():
+    for name, value in {
+        "language": language,
+        "takeaways": "5 to 7" if minutes >= SHORT_VIDEO_MINUTES else "2 to 4",
+        "sections": str(min(12, max(1, round(minutes / 3)))),
+    }.items():
         rules = rules.replace("{" + name + "}", value)
     lines = [b["text"] if b["t"] is None else f"[{b['t']}] {b['text']}" for b in paragraphs(segments, span=15)]
-    return [{"role": "system", "content": rules + JSON_SHAPE},
-            {"role": "user", "content": f"Title: {video['title']}\nChannel: {video['channel']}\n\n" + "\n".join(lines)}]
+    return [
+        {"role": "system", "content": rules + JSON_SHAPE},
+        {"role": "user", "content": f"Title: {video['title']}\nChannel: {video['channel']}\n\n" + "\n".join(lines)},
+    ]
 
 
 def write_summary(provider, settings, video, messages):
@@ -290,7 +353,12 @@ def write_summary(provider, settings, video, messages):
     except ProviderError as e:
         if e.code != "bad_request":
             raise
-        body = post(provider, "/chat/completions", settings, json={**request, "response_format": {"type": "json_object"}})
+        body = post(
+            provider,
+            "/chat/completions",
+            settings,
+            json={**request, "response_format": {"type": "json_object"}},
+        )
     summary = parse_summary(body["choices"][0]["message"].get("content") or "", video["duration"])
     # openrouter/free picks a model itself, so report the one that answered.
     return summary, f"{body.get('model') or request['model']} on {PROVIDERS[provider]['name']}"
@@ -312,9 +380,12 @@ def paragraphs(segments, span=30):
     return blocks
 
 
-def render(video, segments, summary, language, source, transcriber, model):
+# One value per part of the page.
+def render(video, segments, summary, language, source, transcriber, model):  # noqa: PLR0913, PLR0917
     e = html.escape
-    origin = {"audio": f"the audio by {transcriber}", "captions": "YouTube captions", "pasted": "a pasted transcript"}[source]
+    origin = {"audio": f"the audio by {transcriber}", "captions": "YouTube captions", "pasted": "a pasted transcript"}[
+        source
+    ]
     watch = f"https://www.youtube.com/watch?v={video['id']}"
 
     def at(t):
@@ -323,7 +394,8 @@ def render(video, segments, summary, language, source, transcriber, model):
     takeaways = "".join(f"<li>{at(x['t'])}{e(x['text'])}</li>" for x in summary["takeaways"])
     sections = "".join(
         f"<section><h3>{at(x['t'])}{e(x['title'])}</h3><ul>{''.join(f'<li>{e(p)}</li>' for p in x['points'])}</ul></section>"
-        for x in summary["sections"])
+        for x in summary["sections"]
+    )
     transcript = "".join(f"<p>{at(b['t'])}{e(b['text'])}</p>" for b in paragraphs(segments))
     return f"""<!doctype html>
 <html lang="{LANGUAGES[language]}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -355,12 +427,15 @@ def transcribe_audio(video, settings, send):
     with tempfile.TemporaryDirectory() as folder:
         audio = download_audio(video, folder)
         send({"type": "progress", "step": 1, "source": "audio"})
-        return with_fallback(settings["audioPrimary"], settings, lambda p: transcribe(p, settings, audio))
+        return with_fallback(settings["audioPrimary"], lambda p: transcribe(p, settings, audio))
 
 
 def get_transcript(video, captions, wanted, settings, send):
-    """Audio falls back to captions. Captions never fall back on their own.
-    Returns (segments, source, transcriber, notes)."""
+    """
+    Audio falls back to captions. Captions never fall back on their own.
+
+    Returns (segments, source, transcriber, notes).
+    """
     reason = ""
     if wanted == "audio":
         if video["duration"] > MAX_AUDIO_SECONDS:
@@ -368,11 +443,12 @@ def get_transcript(video, captions, wanted, settings, send):
         else:
             try:
                 (segments, transcriber), notes = transcribe_audio(video, settings, send)
-                return segments, "audio", transcriber, notes
             except JobError as e:
                 if not isinstance(e, ProviderError) and e.code != "too_big":
                     raise
                 reason = str(e)
+            else:
+                return segments, "audio", transcriber, notes
     send({"type": "progress", "step": 1, "source": "captions"})
     if segments := fetch_captions(captions):
         return segments, "captions", "", [reason] if reason else []
@@ -386,7 +462,9 @@ def run_job(request, send):
     OUT.mkdir(exist_ok=True)
     cache = OUT / f"{vid}.json"  # Audio transcripts are kept, so a rerun doesn't spend the provider's limit again.
     saved = json.loads(cache.read_text("utf-8")) if cache.exists() else {}
-    reusable = saved.get("transcriber") in {f"{settings[f'{p}AudioModel']} on {PROVIDERS[p]['name']}" for p in PROVIDERS}
+    reusable = saved.get("transcriber") in {
+        f"{settings[f'{p}AudioModel']} on {PROVIDERS[p]['name']}" for p in PROVIDERS
+    }
     pasted = (request.get("transcript") or "").strip()
 
     send({"type": "progress", "step": 0, "source": "pasted" if pasted else request["source"]})
@@ -400,15 +478,26 @@ def run_job(request, send):
         else:
             segments, source, transcriber, notes = get_transcript(video, captions, request["source"], settings, send)
         if source == "audio":
-            cache.write_text(json.dumps({"transcriber": transcriber, "video": video, "segments": segments},
-                                        ensure_ascii=False), "utf-8")
+            cache.write_text(
+                json.dumps({"transcriber": transcriber, "video": video, "segments": segments}, ensure_ascii=False),
+                "utf-8",
+            )
     send({"type": "progress", "step": 2, "source": source})
     messages = summary_messages(video, segments, language)
-    (summary, model), more = with_fallback(settings["summaryPrimary"], settings,
-                                           lambda p: write_summary(p, settings, video, messages))
+    (summary, model), more = with_fallback(
+        settings["summaryPrimary"],
+        lambda p: write_summary(p, settings, video, messages),
+    )
     (OUT / f"{vid}.html").write_text(render(video, segments, summary, language, source, transcriber, model), "utf-8")
-    result = {"type": "done", "video": video, "summary": summary, "source": source, "transcriber": transcriber,
-              "model": model, "notes": list(dict.fromkeys(notes + more))}
+    result = {
+        "type": "done",
+        "video": video,
+        "summary": summary,
+        "source": source,
+        "transcriber": transcriber,
+        "model": model,
+        "notes": list(dict.fromkeys(notes + more)),
+    }
     save_result(vid, {**result, "request": {k: request[k] for k in ("url", "language", "source")}})
     send(result)
 

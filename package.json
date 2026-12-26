@@ -1,0 +1,26 @@
+{
+  "name": "yt-summarize",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15"
+  },
+  "scripts": {
+    "check": "npm run check:py && npm run check:js && npm run audit && npm run build",
+    "check:py": "uv run ruff check && uv run black --check . && uv run pytest",
+    "check:js": "npm run lint && npm run test",
+    "lint": "eslint . && html-validate \"src/**/*.html\"",
+    "test": "vitest run --coverage",
+    "audit": "uv run pip-audit && npm audit --audit-level=high",
+    "build": "uv run python scripts/build.py"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "html-validate": "^11.30.0",
+    "jsdom": "^31.3.0",
+    "vitest": "^5.1.2"
+  }
+}

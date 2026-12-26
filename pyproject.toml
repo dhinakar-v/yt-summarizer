@@ -1,0 +1,30 @@
+# Development setup only: nothing here is packaged or published.
+# The release version lives in src/extension/manifest.json.
+[project]
+name = "yt-summarize"
+version = "0"
+requires-python = ">=3.11"
+# Keep in step with the block at the top of src/helper/host.py, which is what users install from.
+dependencies = ["yt-dlp[default]", "requests"]
+
+[dependency-groups]
+dev = ["black", "pip-audit", "pytest", "pytest-cov", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.black]
+line-length = 120
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+pythonpath = ["src/helper", "scripts"]
+addopts = "--strict-markers --cov --cov-report=term-missing"
+
+[tool.coverage.run]
+branch = true
+source = ["src/helper", "scripts"]
+
+[tool.coverage.report]
+fail_under = 90
