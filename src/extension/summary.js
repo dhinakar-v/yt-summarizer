@@ -47,14 +47,13 @@ function spokenText(node) {
 }
 
 /** The summary as parts to record, each a list of { node, text }. A part ends before a heading where it can. */
-function splitIntoParts(main, lang) {
+function splitIntoParts(main) {
   const groups = []; // a run of headings and what follows it
   let afterHeading = false;
   for (const node of main.querySelectorAll("h1, .tldr, h2, h3, li")) {
     const heading = node.matches("h1, h2, h3");
     if (heading && !afterHeading) groups.push([]);
     afterHeading = heading;
-    if (lang !== "en" && node.matches("h2")) continue; // these two headings are always in English
     groups.at(-1).push({ node, text: spokenText(node) });
   }
   const size = (blocks) => blocks.reduce((sum, { text }) => sum + text.length, 0);
@@ -325,9 +324,11 @@ async function openSummary() {
   document.documentElement.lang = lang;
   document.title = saved.title;
   document.head.prepend(saved.querySelector("style"));
-  const { bar, listenButton } = createPlayer(splitIntoParts(main, lang));
+  document.querySelector("main").replaceWith(main);
+  if (lang !== "en") return; // the voices haven't been tried in the other languages yet
+  const { bar, listenButton } = createPlayer(splitIntoParts(main));
   main.querySelector("header div").append(listenButton);
-  document.querySelector("main").replaceWith(main, bar);
+  main.after(bar);
   // Leave room under the page for the bar, whatever height it takes.
   new ResizeObserver(() => document.documentElement.style.setProperty("--bar", `${bar.offsetHeight}px`)).observe(bar);
 }

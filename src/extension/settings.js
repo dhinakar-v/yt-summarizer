@@ -14,7 +14,7 @@ const DEFAULTS = {
   fishKey: "",
   elevenlabsKey: "",
   listenPrimary: "fish", // a service in SPEECH
-  listenFallback: "none", // another one, or "none"
+  listenFallback: "openrouter", // another one, or "none"
   fishSpeechModel: "s3-pro-free",
   fishVoice: "933563129e564b19a115bedd57b7406a", // Sarah
   elevenlabsSpeechModel: "eleven_v4",

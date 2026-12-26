@@ -6,6 +6,7 @@ import { fakeChrome, openPage } from "./fakes.js";
 const PAGE = readFileSync(resolve(import.meta.dirname, "summary.html"), "utf8"); // test_host.py checks that the helper writes this
 const ID = "jNQXAC9IVRw";
 const KEYS = { fishKey: "fish-key", elevenlabsKey: "eleven-key", listenPrimary: "fish", listenFallback: "elevenlabs" };
+const defaultsOnly = { fishKey: "fish-key", openrouterKey: "or-key" };
 const long = (text) => PAGE.replace("Trunks are long.", `${text} `.repeat(100)); // makes a second and a third part
 let chrome, sounds;
 
@@ -129,6 +130,12 @@ test("only the primary and the fallback are passed on, with their own voice and 
   expect(asked().speech.map((s) => s.service)).toEqual(["fish"]);
 });
 
+test("Fish Audio reads first and OpenRouter is the fallback until you choose otherwise", async () => {
+  await open({ local: defaultsOnly });
+  await listen();
+  expect(asked().speech.map((s) => s.service)).toEqual(["fish", "openrouter"]);
+});
+
 test("without a key for the chosen services it points to settings and asks for nothing", async () => {
   await open({ local: { openrouterKey: "or-key", listenFallback: "elevenlabs" } });
   press("Listen");
@@ -138,11 +145,12 @@ test("without a key for the chosen services it points to settings and asks for n
   expect(chrome.ports).toHaveLength(1);
 });
 
-test("English headings are left out in other languages", async () => {
-  await open({ page: PAGE.replace('lang="en"', 'lang="ta"') });
-  const [text] = await listen();
-  expect(text).not.toMatch(/Key takeaways|Sections/);
-  expect(text).toContain("The elephants.");
+test("Listen is only offered for English summaries", async () => {
+  await open({ page: null });
+  say({ type: "page", data: PAGE.replace('lang="en"', 'lang="ta"'), last: true });
+  await vi.waitFor(() => expect(document.querySelector("h1").textContent).toBe("Me at the zoo"));
+  expect(document.documentElement.lang).toBe("ta");
+  expect(document.querySelectorAll("button")).toHaveLength(0);
 });
 
 test("a long summary is split into parts at its headings and points", async () => {

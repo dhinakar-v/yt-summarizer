@@ -10,7 +10,7 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 - Transcripts from the audio or from YouTube's captions, your choice for each video.
 - Summaries in English, Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati or Punjabi.
 - Groq or OpenRouter as the primary provider for each job, with the other as an automatic fallback.
-- A recording of any summary in a natural voice from Fish Audio, ElevenLabs or OpenRouter, made when you ask for it.
+- A recording of any English summary in a natural voice from Fish Audio, ElevenLabs or OpenRouter, made when you ask for it.
 - Your usage and limits under each model in settings, with the time they reset when the provider reports it.
 - The last 50 summaries saved on your PC, so a video isn't summarized again unless you ask.
 - Nothing running in the background. The browser starts the helper when it's needed, and it exits when it's done.
@@ -65,19 +65,19 @@ Groq doesn't report every limit, such as audio seconds per day. Its [limits page
 
 ## Listen to a summary
 
-1. In settings, under **Listen**, pick a primary service and, if you like, a fallback. Each has its own model and voice.
+1. In settings, under **Listen**, pick a primary service and, if you like, a fallback. Each has its own model and voice. Fish Audio is the primary and OpenRouter the fallback until you change them.
 2. In the side panel, choose **Open full page**, then **Listen** at the top of the page.
 
 The helper has the summary read in parts, and a bar shows how far it is. Playback starts when every part is ready. Then you can pause, skip 10 seconds or a part, move to any point, and change the speed and volume.
 
 - Nothing is recorded until you choose **Listen**, and only the primary service is used. If it fails, the fallback reads the whole summary, so the voice doesn't change halfway.
-- It reads the summary, not the transcript.
+- It reads the summary, not the transcript. Only English summaries have the button for now.
 - The recordings are kept with the summary, so listening again uses no more of your limit. Another voice, model or service, or summarizing the video again, makes new ones.
 - After a failure, **Try again** only makes the parts that are missing.
 
 | Service | Free use | What settings shows |
 |---|---|---|
-| Fish Audio | Its free model, under fair use. It publishes no limit. | What this browser recorded today, and any refusal |
+| Fish Audio | Its free model, which it offers for testing, prototyping and development under fair use. It publishes no limit. | What this browser recorded today, and any refusal |
 | ElevenLabs | Monthly credits, one per character, for personal use | Credits left, when they reset, and what this browser recorded today |
 | OpenRouter | Its free voice models, which share the free daily requests | Daily requests left, when they reset, and what this browser recorded today |
 
