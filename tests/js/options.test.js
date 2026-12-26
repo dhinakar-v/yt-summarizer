@@ -479,3 +479,13 @@ test("a refusal shows until its time is up, even past midnight, but yesterday's 
   await says("fishSpeechModelLimits", "Limit reached. Try again after ");
   expect($("fishSpeechModelLimits").textContent).toContain("0 recordings");
 });
+
+test.each([
+  ["a key that can't read billing is still a good key", 403, { code: "api_key_scope_forbidden", required_scope: "billing:read" }, "Fish Audio accepted this key.", "good"],
+  ["a wrong key is rejected", 401, { status: 401, message: "Invalid token" }, "Fish Audio rejected this key.", "bad"],
+])("testing a Fish Audio key: %s", async (_name, status, body, text, kind) => {
+  await open(VOICE_KEYS, { "https://api.fish.audio/wallet/self/api-credit": { status, body } });
+  field("fish").querySelector(".test").click();
+  await says("fishStatus", text);
+  expect($("fishStatus").classList).toContain(kind);
+});

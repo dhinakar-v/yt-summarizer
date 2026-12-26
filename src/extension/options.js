@@ -42,7 +42,7 @@ const PROVIDERS = {
   },
   fish: {
     name: SPEECH.fish,
-    testUrl: "https://api.fish.audio/wallet/self/api-credit",
+    testUrl: "https://api.fish.audio/wallet/self/api-credit", // most keys can't read this, but only a real one is told so
     suffixes: [SPEECH_MODEL],
     models: async () => ({ Free: ["s3-pro-free"] }), // Fish bills a name it doesn't know as its paid model
     needsKeyForVoices: true,
@@ -95,7 +95,9 @@ async function getJson(url, key, headers = (key) => ({ Authorization: `Bearer ${
   const reply = await fetch(url, key ? { headers: headers(key) } : {});
   if (reply.ok) return reply.json();
   const body = await reply.json().catch(() => null);
-  throw Object.assign(new Error(`Error ${reply.status}`), { status: reply.status, lacksPermission: body?.detail?.status === "missing_permissions" });
+  // The key is real, but isn't allowed to do this. ElevenLabs and Fish Audio each have their own way to say so.
+  const lacksPermission = body?.detail?.status === "missing_permissions" || body?.code === "api_key_scope_forbidden";
+  throw Object.assign(new Error(`Error ${reply.status}`), { status: reply.status, lacksPermission });
 }
 
 // Lookups overlap, so only the latest one for each part of the page may change it.
@@ -312,7 +314,9 @@ async function testKey(provider) {
   const { name, testUrl, headers } = PROVIDERS[provider], status = `${provider}Status`;
   setStatus(status, "Checking…");
   try {
-    await getJson(testUrl, (await loadSettings())[`${provider}Key`], headers);
+    await getJson(testUrl, (await loadSettings())[`${provider}Key`], headers).catch((e) => {
+      if (provider !== "fish" || !e.lacksPermission) throw e;
+    });
     setStatus(status, `${name} accepted this key.`, "good");
   } catch (e) {
     setStatus(status, e.lacksPermission ? NO_USER_ACCESS : rejected(e) ? `${name} rejected this key.` : `Couldn't check with ${name}. ${e.message}`, "bad");
