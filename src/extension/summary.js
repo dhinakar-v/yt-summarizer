@@ -69,6 +69,10 @@ function splitIntoParts(main) {
   return parts;
 }
 
+// Brave doesn't load audio in a tab you switched away from, unless the tab has played some before. Playing this when you
+// choose Listen lets the summary start while you're in another tab.
+const SILENCE = "data:audio/wav;base64,UklGRmAAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YTwAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA=";
+
 function createPlayer(parts) {
   let sounds = []; // one Audio per part, empty until they are made
   let madeWith = ""; // the services and voices `sounds` was made with
@@ -237,6 +241,7 @@ function createPlayer(parts) {
     if (busy || (!bar.hidden && !playerBox.hidden)) return;
     const mine = ++run, isCurrent = () => mine === run;
     busy = true;
+    new Audio(SILENCE).play().catch(() => {}); // if this is refused, the audio loads when you come back
     try {
       await prepareAndPlay(isCurrent);
     } catch (error) {

@@ -17,12 +17,15 @@ class FakeAudio {
   paused = true;
   constructor(src) {
     this.src = src;
+    if (src.startsWith("data:")) return; // the silence that Listen starts with isn't a part
     sounds.push(this);
-    if (!FakeAudio.slow) queueMicrotask(() => FakeAudio.broken ? this.onerror() : this.onloadedmetadata());
+    // Brave loads nothing in a tab you switched away from, unless the tab has played something before.
+    if (!FakeAudio.slow && (FakeAudio.played || !document.hidden)) queueMicrotask(() => FakeAudio.broken ? this.onerror() : this.onloadedmetadata());
   }
   play() {
     if (FakeAudio.blocked) return Promise.reject(new Error("blocked"));
     this.paused = false;
+    FakeAudio.played = true;
     if (FakeAudio.cutShort) return Promise.reject(new DOMException("a newer play or pause", "AbortError"));
     return Promise.resolve();
   }
@@ -39,7 +42,7 @@ class FakeAudio {
 
 async function open({ page = PAGE, local = KEYS, search = `?id=${ID}` } = {}) {
   sounds = [];
-  Object.assign(FakeAudio, { broken: false, blocked: false, slow: false, cutShort: false });
+  Object.assign(FakeAudio, { broken: false, blocked: false, slow: false, cutShort: false, played: false });
   chrome = fakeChrome({ local: { ...local } });
   vi.stubGlobal("Audio", FakeAudio);
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -202,6 +205,17 @@ test("a failure is explained and can be tried again", async () => {
 
 const ONE_PART = [{ type: "audio", part: 0, mime: "audio/mpeg", data: "QUJD", last: true }, { type: "spoken", service: "fish", notes: [] }];
 const settle = () => new Promise((r) => setTimeout(r));
+
+test("playback starts even if you switch to another tab while the audio is made", async () => {
+  await open();
+  press("Listen");
+  await vi.waitFor(() => expect(chrome.ports).toHaveLength(2));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  say(...ONE_PART);
+  await vi.waitFor(() => named("Pause"));
+  expect(playing()).toBe(0);
+  hidden.mockRestore();
+});
 
 test("clicking Listen twice only makes the audio once", async () => {
   await open();
