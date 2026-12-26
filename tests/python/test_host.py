@@ -1,13 +1,13 @@
-"""Run: uv run --with pytest pytest helper"""
-
 import json
 import os
 import time
 
-import host
 import pytest
+
+import host
 from host import (
     JobError,
+    ProviderError,
     caption_url,
     get_transcript,
     parse_summary,
@@ -17,7 +17,6 @@ from host import (
     summary_messages,
     video_id,
     with_fallback,
-    ProviderError,
 )
 
 
@@ -44,7 +43,7 @@ def test_other_urls_are_rejected(url):
 
 
 @pytest.mark.parametrize(
-    "text, expected",
+    ("text", "expected"),
     [
         ("just words\nmore words", [(None, "just words"), (None, "more words")]),
         ("0:05\nhello\n1:02:03\nbye", [(5, "hello"), (3723, "bye")]),
@@ -77,7 +76,7 @@ def track(name):
 
 
 @pytest.mark.parametrize(
-    "info, expected",
+    ("info", "expected"),
     [
         (
             {
@@ -108,7 +107,7 @@ SPOKEN, CAPTIONS = [{"t": 0, "text": "spoken"}], [{"t": 0, "text": "captions"}]
 
 
 @pytest.mark.parametrize(
-    "wanted, seconds, groq_error, captions, expected",
+    ("wanted", "seconds", "groq_error", "captions", "expected"),
     [
         ("audio", 1800, None, CAPTIONS, "audio"),
         ("audio", 1801, None, CAPTIONS, "captions"),
@@ -120,16 +119,16 @@ SPOKEN, CAPTIONS = [{"t": 0, "text": "spoken"}], [{"t": 0, "text": "captions"}]
         ("captions", 60, None, [], "no_captions"),
     ],
 )
-def test_audio_or_captions(monkeypatch, wanted, seconds, groq_error, captions, expected):
+def test_audio_or_captions(monkeypatch, wanted, seconds, groq_error, captions, expected):  # noqa: PLR0913, PLR0917
     def groq(video, settings, send):
         if groq_error:
             raise groq_error("failed", "failed")
         return (SPOKEN, "whisper"), []
 
     monkeypatch.setattr(host, "transcribe_audio", groq)
-    monkeypatch.setattr(host, "fetch_captions", lambda url: captions)
+    monkeypatch.setattr(host, "fetch_captions", lambda _url: captions)
     try:
-        result = get_transcript({"duration": seconds}, "url", wanted, {}, lambda message: None)[1]
+        result = get_transcript({"duration": seconds}, "url", wanted, {}, lambda _message: None)[1]
     except JobError as e:
         result = e.code
     assert result == expected
@@ -139,11 +138,8 @@ VIDEO = {"id": "jNQXAC9IVRw", "title": "Title", "channel": "Channel", "duration"
 SUMMARY = {"tldr": "x", "takeaways": [{"text": "a", "t": 5}], "sections": [{"title": "b", "t": 0, "points": ["c"]}]}
 
 
-KEYS = {"groqKey": "g", "openrouterKey": "o"}
-
-
 @pytest.mark.parametrize(
-    "primary, broken, expected, notes",
+    ("primary", "broken", "expected", "notes"),
     [
         ("groq", {}, "groq", []),
         ("openrouter", {}, "openrouter", []),
@@ -161,10 +157,12 @@ def test_primary_then_secondary(primary, broken, expected, notes):
             raise ProviderError(broken[provider], f"{provider} {broken[provider]}")
         return provider
 
-    try:
-        assert with_fallback(primary, KEYS, attempt) == (expected, notes)
-    except JobError as e:
-        assert e.code == expected
+    if notes is None:
+        with pytest.raises(JobError) as failure:
+            with_fallback(primary, attempt)
+        assert failure.value.code == expected
+    else:
+        assert with_fallback(primary, attempt) == (expected, notes)
 
 
 def test_transcription_shapes():
@@ -186,7 +184,9 @@ def test_transcription_shapes():
 
 def test_rules_are_filled_in_for_the_video():
     rules = summary_messages(VIDEO, SPOKEN, "Tamil")[0]["content"]
-    assert "Write everything in Tamil" in rules and "about 10, in" in rules and "5 to 7 items" in rules
+    assert "Write everything in Tamil" in rules
+    assert "about 10, in" in rules
+    assert "5 to 7 items" in rules
 
 
 def test_model_replies_are_checked():
@@ -210,4 +210,5 @@ def test_saved_summaries_keep_only_the_newest_videos(monkeypatch, tmp_path):
     assert host.load_result("ccccccccccc")["summary"] == "new"
     assert host.load_result("bbbbbbbbbbb")["type"] == "done"
     assert host.load_result("aaaaaaaaaaa") == {"type": "none"}
-    assert not list(tmp_path.glob("aaaaaaaaaaa*")) and (tmp_path / "notes.json").exists()
+    assert not list(tmp_path.glob("aaaaaaaaaaa*"))
+    assert (tmp_path / "notes.json").exists()

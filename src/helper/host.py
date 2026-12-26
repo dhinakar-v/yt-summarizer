@@ -2,7 +2,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["yt-dlp[default]", "requests"]
 # ///
-"""Brave starts this for one job over native messaging; it exits when the job ends.
+"""
+Brave starts this for one job over native messaging; it exits when the job ends.
 
 In:  {type: "summarize", url, language, source: "audio" | "captions", transcript?, settings}
      or {type: "open", id}  or  {type: "load", id}
@@ -21,11 +22,15 @@ import sys
 import tempfile
 import threading
 import webbrowser
+from http import HTTPStatus
 from pathlib import Path
 
 MAX_AUDIO_SECONDS = 30 * 60  # for every provider
 MAX_UPLOAD_BYTES = 25_000_000
 KEEP_VIDEOS = 50
+LONG_SEGMENT_SECONDS = 60  # a transcription segment over this is split up
+SHORT_SEGMENT_SECONDS = 10  # length of the pieces it is split into
+SHORT_VIDEO_MINUTES = 5  # videos under this get fewer takeaways
 OUT = Path(tempfile.gettempdir()) / "yt-summarize"
 LANGUAGES = {
     "English": "en",
@@ -88,21 +93,22 @@ def parse_transcript(text):
     lines = [line.strip() for line in text.splitlines()]
     segments, now = [], None
     for i, line in enumerate(lines):
+        text = line
         is_cue_number = line.isdigit() and i + 1 < len(lines) and "-->" in lines[i + 1]
         if not line or line == "WEBVTT" or is_cue_number:
             continue
         if m := stamp.fullmatch(line):
             now = int(m[1] or 0) * 3600 + int(m[2]) * 60 + int(m[3])
-            line = m[4]
-        if line:
-            segments.append({"t": now, "text": line})
+            text = m[4]
+        if text:
+            segments.append({"t": now, "text": text})
     if not segments:
         raise JobError("empty", "That transcript is empty.")
     return segments
 
 
 def ydl(**options):
-    import yt_dlp
+    import yt_dlp  # noqa: PLC0415 - slow to load, and opening a saved summary doesn't need it
 
     node = shutil.which("node")
     return yt_dlp.YoutubeDL(
@@ -114,12 +120,12 @@ def ydl(**options):
             "socket_timeout": 15,
             "js_runtimes": {"node": {"path": node}} if node else {"deno": {}},
             **options,
-        }
+        },
     )
 
 
 def fetch_video(vid):
-    from yt_dlp.utils import DownloadError
+    from yt_dlp.utils import DownloadError  # noqa: PLC0415 - see ydl
 
     try:
         with ydl() as y:
@@ -159,7 +165,8 @@ def fetch_captions(url):
     try:
         with ydl() as y:
             events = json.loads(y.urlopen(url).read()).get("events", [])
-    except Exception as e:  # yt-dlp raises many network error types; the caller offers the paste box instead
+    # yt-dlp raises many network error types, and the caller offers the paste box instead.
+    except Exception as e:  # noqa: BLE001
         print(f"captions failed: {e}", file=sys.stderr)
         return []
     lines = [
@@ -182,7 +189,7 @@ def api_key(settings, provider):
     return key
 
 
-def with_fallback(primary, settings, attempt):
+def with_fallback(primary, attempt):
     """Try the primary provider, then the other one. Returns (attempt's result, notes on what failed)."""
     failures = []
     for provider in sorted(PROVIDERS, key=lambda p: p != primary):
@@ -198,12 +205,15 @@ def with_fallback(primary, settings, attempt):
 
 def post(provider, path, settings, **request):
     """Call a provider, turning each failure into a message the user can act on."""
-    import requests
+    import requests  # noqa: PLC0415 - slow to load, see ydl
 
     name, key = PROVIDERS[provider]["name"], api_key(settings, provider)
     try:
         r = requests.post(
-            PROVIDERS[provider]["url"] + path, headers={"Authorization": f"Bearer {key}"}, timeout=(15, 180), **request
+            PROVIDERS[provider]["url"] + path,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=(15, 180),
+            **request,
         )
         body = r.json()
     except requests.JSONDecodeError:
@@ -216,15 +226,15 @@ def post(provider, path, settings, **request):
     # OpenRouter can report an upstream failure inside a 200 reply.
     error = error if isinstance(error, dict) else {"message": error or r.reason}
     status, metadata = error.get("code") if r.ok else r.status_code, error.get("metadata") or {}
-    if status == 401:
+    if status == HTTPStatus.UNAUTHORIZED:
         raise ProviderError("bad_key", f"{name} rejected the API key in settings.")
-    if status == 402:
+    if status == HTTPStatus.PAYMENT_REQUIRED:
         raise ProviderError("credit", f"Your {name} credit is too low for this model.")
-    if status == 413:
+    if status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE:
         raise ProviderError("too_long", f"This is too long for your {name} limit.")
-    if status == 429 and metadata.get("limit_source") == "upstream_provider_shared_pool":
+    if status == HTTPStatus.TOO_MANY_REQUESTS and metadata.get("limit_source") == "upstream_provider_shared_pool":
         raise ProviderError("busy", f"The chosen {name} model is overloaded right now.")
-    if status == 429:
+    if status == HTTPStatus.TOO_MANY_REQUESTS:
         wait = r.headers.get("retry-after", "")
         raise ProviderError(
             "rate_limit",
@@ -232,12 +242,13 @@ def post(provider, path, settings, **request):
         )
     detail = str(metadata.get("raw") or error.get("message"))[:200]
     raise ProviderError(
-        "bad_request" if status == 400 else "provider", f"{name} returned an error ({status}). {detail}"
+        "bad_request" if status == HTTPStatus.BAD_REQUEST else "provider",
+        f"{name} returned an error ({status}). {detail}",
     )
 
 
 def download_audio(video, folder):
-    from yt_dlp.utils import DownloadError
+    from yt_dlp.utils import DownloadError  # noqa: PLC0415 - see ydl
 
     try:
         with ydl(format="ba[abr<=80]/ba", outtmpl=str(Path(folder) / "audio.%(ext)s")) as y:
@@ -279,10 +290,10 @@ def transcribe(provider, settings, audio):
 def read_transcription(body):
     """Some models return one huge segment, so rebuild short ones from the word times when needed."""
     segments, words = body.get("segments") or [], body.get("words") or []
-    if words and any(s["end"] - s["start"] > 60 for s in segments):
+    if words and any(s["end"] - s["start"] > LONG_SEGMENT_SECONDS for s in segments):
         segments = []
         for w in words:
-            if segments and w["start"] - segments[-1]["start"] < 10:
+            if segments and w["start"] - segments[-1]["start"] < SHORT_SEGMENT_SECONDS:
                 segments[-1]["text"] += " " + w["word"].strip()
             else:
                 segments.append({"start": w["start"], "text": w["word"].strip()})
@@ -320,7 +331,7 @@ def summary_messages(video, segments, language):
     rules = RULES.read_text("utf-8")
     for name, value in {
         "language": language,
-        "takeaways": "5 to 7" if minutes >= 5 else "2 to 4",
+        "takeaways": "5 to 7" if minutes >= SHORT_VIDEO_MINUTES else "2 to 4",
         "sections": str(min(12, max(1, round(minutes / 3)))),
     }.items():
         rules = rules.replace("{" + name + "}", value)
@@ -343,7 +354,10 @@ def write_summary(provider, settings, video, messages):
         if e.code != "bad_request":
             raise
         body = post(
-            provider, "/chat/completions", settings, json={**request, "response_format": {"type": "json_object"}}
+            provider,
+            "/chat/completions",
+            settings,
+            json={**request, "response_format": {"type": "json_object"}},
         )
     summary = parse_summary(body["choices"][0]["message"].get("content") or "", video["duration"])
     # openrouter/free picks a model itself, so report the one that answered.
@@ -366,7 +380,8 @@ def paragraphs(segments, span=30):
     return blocks
 
 
-def render(video, segments, summary, language, source, transcriber, model):
+# One value per part of the page.
+def render(video, segments, summary, language, source, transcriber, model):  # noqa: PLR0913, PLR0917
     e = html.escape
     origin = {"audio": f"the audio by {transcriber}", "captions": "YouTube captions", "pasted": "a pasted transcript"}[
         source
@@ -412,12 +427,15 @@ def transcribe_audio(video, settings, send):
     with tempfile.TemporaryDirectory() as folder:
         audio = download_audio(video, folder)
         send({"type": "progress", "step": 1, "source": "audio"})
-        return with_fallback(settings["audioPrimary"], settings, lambda p: transcribe(p, settings, audio))
+        return with_fallback(settings["audioPrimary"], lambda p: transcribe(p, settings, audio))
 
 
 def get_transcript(video, captions, wanted, settings, send):
-    """Audio falls back to captions. Captions never fall back on their own.
-    Returns (segments, source, transcriber, notes)."""
+    """
+    Audio falls back to captions. Captions never fall back on their own.
+
+    Returns (segments, source, transcriber, notes).
+    """
     reason = ""
     if wanted == "audio":
         if video["duration"] > MAX_AUDIO_SECONDS:
@@ -425,11 +443,12 @@ def get_transcript(video, captions, wanted, settings, send):
         else:
             try:
                 (segments, transcriber), notes = transcribe_audio(video, settings, send)
-                return segments, "audio", transcriber, notes
             except JobError as e:
                 if not isinstance(e, ProviderError) and e.code != "too_big":
                     raise
                 reason = str(e)
+            else:
+                return segments, "audio", transcriber, notes
     send({"type": "progress", "step": 1, "source": "captions"})
     if segments := fetch_captions(captions):
         return segments, "captions", "", [reason] if reason else []
@@ -466,7 +485,8 @@ def run_job(request, send):
     send({"type": "progress", "step": 2, "source": source})
     messages = summary_messages(video, segments, language)
     (summary, model), more = with_fallback(
-        settings["summaryPrimary"], settings, lambda p: write_summary(p, settings, video, messages)
+        settings["summaryPrimary"],
+        lambda p: write_summary(p, settings, video, messages),
     )
     (OUT / f"{vid}.html").write_text(render(video, segments, summary, language, source, transcriber, model), "utf-8")
     result = {
