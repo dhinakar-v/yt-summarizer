@@ -32,6 +32,7 @@ import struct
 import sys
 import tempfile
 import threading
+import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http import HTTPStatus
@@ -632,11 +633,14 @@ def speech_refusal(name, reply):
         body = reply.json()
     except ValueError:
         body = {}
+    body = body if isinstance(body, dict) else {"message": body}
     error = body.get("error") or body.get("detail") or body
     error = error if isinstance(error, dict) else {"message": error}
     # ElevenLabs answers 401 for more than a wrong key.
     if error.get("status") == "quota_exceeded":
         return ProviderError("credit", f"Your {name} credit is too low for this text.")
+    if error.get("status") == "too_many_concurrent_requests":
+        return ProviderError("busy", f"{name} is busy with your other recordings. Try again in a moment.")
     if error.get("status") == "missing_permissions":
         return ProviderError("bad_key", f"{name} refused the API key in settings. {error.get('message')}")
     return refusal(name, error.get("code") if reply.ok else reply.status_code, error, reply.headers)
@@ -655,7 +659,7 @@ def record(speech, key, text):
     kind = r.headers.get("content-type", "")
     if not r.ok or "json" in kind:
         raise speech_refusal(name, r)
-    if not r.content:
+    if not r.content or not kind.startswith(("audio/", "application/octet-stream")):
         raise ProviderError("provider", f"{name} sent no audio.")
     return (to_wav(r.content, kind), ".wav") if "pcm" in kind else (r.content, ".mp3")
 
@@ -680,7 +684,7 @@ def check_credits(key, needed):
         r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
         account = r.json()
         left = account["character_limit"] - account["character_count"]
-    except (requests.RequestException, KeyError):
+    except (requests.RequestException, KeyError, TypeError):
         return  # the key may not be allowed to read this, and ElevenLabs refuses on its own when credits run out
     if needed > left:
         raise ProviderError("credit", f"This needs {needed:,} ElevenLabs credits and {left:,} are left.")
@@ -695,18 +699,25 @@ def saved_recording(folder, speech, text):
 
 def make_recording(speech, key, text, path):
     audio, kind = record(speech, key, text)
-    unfinished = path.with_suffix(".part")  # closing the page can stop the helper halfway through a write
-    unfinished.write_bytes(audio)
-    return unfinished.replace(path.with_suffix(kind))
+    file = path.with_suffix(kind)
+    # Closing the page can stop the helper halfway through a write, and another tab can be making the same file.
+    unfinished = path.with_suffix(f".{uuid.uuid4().hex}.part")
+    try:
+        unfinished.write_bytes(audio)
+        unfinished.replace(file)
+    except OSError as e:
+        if not file.exists():
+            raise JobError("storage", "Couldn't save the audio. Check for free disk space, then try again.") from e
+    return file
 
 
 def make_recordings(speech, texts, folder, send):
     """Have one service read every text, reusing what it read before. Returns the files in order."""
     service = speech["service"]
-    key = check_key(SPEECH[service], speech["key"])
     paths, files = zip(*(saved_recording(folder, speech, text) for text in texts), strict=True)
     files, failures = list(files), []
     missing = [i for i, file in enumerate(files) if not file]
+    key = check_key(SPEECH[service], speech["key"]) if missing else ""
     if missing and service == "elevenlabs":
         check_credits(key, sum(len(texts[i]) for i in missing))
 
@@ -718,7 +729,7 @@ def make_recordings(speech, texts, folder, send):
             return None
         try:
             return make_recording(speech, key, texts[i], paths[i])
-        except ProviderError as e:
+        except Exception as e:  # noqa: BLE001 - raised again below, once no more parts are being made
             failures.append(e)
 
     report()
@@ -731,7 +742,7 @@ def make_recordings(speech, texts, folder, send):
                 send({"type": "used", "service": service, "characters": len(texts[i])})
                 report()
     if failures:
-        if failures[0].code == "rate_limit":
+        if getattr(failures[0], "code", "") == "rate_limit":
             send({"type": "refused", "service": service, "retrySeconds": failures[0].retry})
         raise failures[0]
     return files
@@ -741,9 +752,15 @@ def speak(request, send):
     folder = audio_folder(saved_page(request["id"]).stem)
     folder.mkdir(exist_ok=True)
     choices = request["speech"]  # the primary service, then the fallback if there is one
+    # Which of these choices read this summary before, so that listening again doesn't start over with the primary.
+    wanted = [[c["service"], c["model"], c["voice"]] for c in choices] + [request["texts"]]
+    reader = folder / f"{hashlib.sha256(json.dumps(wanted).encode()).hexdigest()[:32]}.reader"
+    if reader.exists():
+        choices = [c for c in choices if c["service"] == reader.read_text("utf-8")]
     files, failures = first_success(choices, lambda speech: make_recordings(speech, request["texts"], folder, send))
     if files is None:
         raise JobError(failures[0].code, " ".join(map(str, failures)))
+    reader.write_text(choices[len(failures)]["service"], "utf-8")
     for part, file in enumerate(files):
         data = base64.b64encode(file.read_bytes()).decode()
         send_sliced(send, {"type": "audio", "part": part, "mime": MIME[file.suffix]}, data)

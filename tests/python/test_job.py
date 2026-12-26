@@ -7,6 +7,7 @@ import os
 import struct
 import subprocess
 import sys
+import threading
 import wave
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -479,6 +480,14 @@ def test_raw_audio_from_openrouter_becomes_a_playable_wav(talk, voices):
             "rate_limit",
             "OpenRouter's limit is used up",
         ),
+        (FISH, sound(b"<html>", "text/html"), "provider", "Fish Audio sent no audio."),
+        (FISH, reply(500, ["odd"]), "provider", "Fish Audio returned an error (500)."),
+        (
+            ELEVEN,
+            reply(429, {"detail": {"status": "too_many_concurrent_requests", "message": "x"}}),
+            "busy",
+            "ElevenLabs is busy with your other recordings",
+        ),
         ({**FISH, "key": " "}, None, "no_key", "Fish Audio has no API key in settings."),
     ],
 )
@@ -499,7 +508,15 @@ def test_elevenlabs_credits_are_checked_before_any_are_spent(talk, voices):
     assert talk({**SPEAK, "speech": [ELEVEN]})[0][-1]["type"] == "spoken"
 
 
-@pytest.mark.parametrize("credit", [reply(401, {"detail": {}}), requests.ConnectionError("x"), reply(body=b"<html>")])
+@pytest.mark.parametrize(
+    "credit",
+    [
+        reply(401, {"detail": {}}),
+        requests.ConnectionError("x"),
+        reply(body=b"<html>"),
+        reply(body={"character_limit": None, "character_count": 1}),
+    ],
+)
 def test_unreadable_elevenlabs_credits_do_not_stop_it(talk, voices, credit):
     voices.credit = credit
     assert talk({**SPEAK, "speech": [ELEVEN]})[0][-1]["type"] == "spoken"
@@ -529,6 +546,55 @@ def test_the_fallback_reads_the_whole_summary_and_says_why(talk, voices, monkeyp
     assert audio_in(replies) == [b"eleven First part.", b"eleven Second part."]
     assert replies[-1] == {"type": "spoken", "service": "elevenlabs", "notes": ["Fish Audio's limit is used up."]}
     assert [m["service"] for m in replies if m["type"] == "used"] == ["fish", "elevenlabs", "elevenlabs"]
+
+
+def test_what_the_fallback_read_is_reused_until_the_choices_change(talk, voices, monkeypatch):
+    working = {"fish": lambda _text: sound(b"fish"), "elevenlabs": lambda _text: sound(b"eleven")}
+    down = {**working, "fish": lambda _text: reply(500, {"message": "down"})}
+    with monkeypatch.context() as patch:
+        patch.setattr(requests, "post", by_service(voices, **down))
+        talk({**SPEAK, "speech": [FISH, ELEVEN]})
+    voices.calls.clear()
+    replies, _ = talk({**SPEAK, "speech": [{**FISH, "key": ""}, {**ELEVEN, "key": ""}]})  # saved audio needs no key
+    assert (audio_in(replies), replies[-1]["service"], voices.calls) == ([b"eleven"] * 2, "elevenlabs", [])
+    replies, _ = talk({**SPEAK, "speech": [{**FISH, "voice": "ethan"}, ELEVEN]})
+    assert replies[-1]["service"] == "fish"
+
+
+def test_a_summary_redone_while_it_is_recorded_stops_the_recording(talk, voices, monkeypatch):
+    monkeypatch.setattr(host, "SPEECH_AT_ONCE", 1)
+
+    def answer(text):
+        host.save_result(VID, {"type": "done"})
+        return sound(text.encode())
+
+    voices.answer = answer
+    replies, crash = talk({**SPEAK, "texts": ["1", "2", "3", "4"], "speech": [FISH, ELEVEN]})
+    assert (replies[-1]["code"], crash, len(voices.calls)) == ("storage", None, 1)
+
+
+def test_the_same_part_recorded_twice_at_once_is_fine(talk, voices):
+    both = threading.Barrier(2, timeout=5)
+
+    def answer(text):
+        both.wait()
+        return sound(text.encode())
+
+    voices.answer = answer
+    replies, _ = talk({**SPEAK, "texts": ["Same.", "Same."], "speech": [FISH]})
+    assert audio_in(replies) == [b"Same.", b"Same."]
+
+
+def test_a_recording_another_tab_has_open_is_kept(tmp_path, voices, monkeypatch):
+    def locked(_self, _target):
+        raise PermissionError
+
+    path = tmp_path / "part"
+    monkeypatch.setattr(host.Path, "replace", locked)
+    with pytest.raises(host.JobError, match="Couldn't save the audio"):
+        host.make_recording(FISH, "k", "Hi.", path)
+    path.with_suffix(".mp3").touch()
+    assert host.make_recording(FISH, "k", "Hi.", path) == path.with_suffix(".mp3")
 
 
 def test_the_fallback_is_left_alone_while_the_primary_works(talk, voices):

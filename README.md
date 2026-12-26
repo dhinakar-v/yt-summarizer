@@ -72,7 +72,7 @@ The helper has the summary read in parts, and a bar shows how far it is. Playbac
 
 - Nothing is recorded until you choose **Listen**, and only the primary service is used. If it fails, the fallback reads the whole summary, so the voice doesn't change halfway.
 - It reads the summary, not the transcript. Only English summaries have the button for now.
-- The recordings are kept with the summary, so listening again uses no more of your limit. Another voice, model or service, or summarizing the video again, makes new ones.
+- The recordings are kept with the summary, so listening again uses no more of your limit, even if the fallback made them. Another voice, model or service, or summarizing the video again, makes new ones.
 - After a failure, **Try again** only makes the parts that are missing.
 
 | Service | Free use | What settings shows |
