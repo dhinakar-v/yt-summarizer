@@ -276,3 +276,13 @@ test("used-up Groq requests stand out until they reset", async () => {
   await says("groqModelLimits", "Last reset");
   expect($("groqModelLimits").className).not.toContain("bad");
 });
+
+test("times use am and pm whatever the browser's language prefers", async () => {
+  const format = Date.prototype.toLocaleString;
+  vi.spyOn(Date.prototype, "toLocaleString").mockImplementation(function (_locale, options) { return format.call(this, "en-GB", options); });
+  at(today(20, 50));
+  await open({ groqKey: "g", [GPT]: { at: today(20, 47), requests: { limit: 100, remaining: 89, resetSeconds: 9540 } } });
+  await says("groqModelLimits", "89 of 100 daily requests left");
+  expect($("groqModelLimits").textContent).toMatch(/Resets 26 Dec, 11:26\spm GMT.*Last checked 26 Dec, 8:47\spm/);
+  vi.restoreAllMocks();
+});

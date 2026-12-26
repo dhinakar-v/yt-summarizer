@@ -71,8 +71,8 @@ async function fillModels(provider, suffix) {
 
 const count = (n) => n.toLocaleString();
 const clock = (time, zone) => new Date(time).toLocaleString([],
-  { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: zone });
-const resetTime = (time) => clock(time, "shortOffset"); // such as "27 Dec, 5:30 GMT+5:30"
+  { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h12", timeZoneName: zone });
+const resetTime = (time) => clock(time, "shortOffset"); // such as "27 Dec, 5:30 am GMT+5:30"
 
 // Both providers' daily requests read the same way.
 const requestsLeft = ({ remaining, limit }, resets, note = "") =>
