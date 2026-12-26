@@ -6,7 +6,7 @@ export default defineConfig({
     include: ["tests/js/*.test.js"],
     coverage: {
       provider: "v8",
-      include: ["src/extension/*.js"],
+      include: ["src/extension/*.js", "src/helper/*.js"],
       thresholds: { lines: 90, branches: 90, functions: 90, statements: 90 },
     },
   },

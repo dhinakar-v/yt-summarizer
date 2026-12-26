@@ -49,6 +49,7 @@ PROVIDERS = {
     "openrouter": {"name": "OpenRouter", "url": "https://openrouter.ai/api/v1"},
 }
 RULES = Path(__file__).with_name("summary_rules.md")
+READER = Path(__file__).with_name("reader.js")  # reads a saved page aloud, styled by reader.css
 
 
 def strict_object(**properties):
@@ -409,7 +410,7 @@ header div{{flex:1 1 300px}}h1{{font-size:26px;line-height:1.3;margin:0 0 6px}}h
 a{{color:var(--acc)}}.meta{{color:var(--mut);margin:0}}details+.meta{{margin-top:24px;font-size:.85em}}.tldr{{font-size:20px;margin:28px 0}}
 ul{{margin:0;padding-left:22px}}li{{margin:6px 0}}.t{{font-size:.85em;font-weight:400;font-variant-numeric:tabular-nums}}
 details{{margin-top:40px;border-top:1px solid var(--line);padding-top:16px}}summary{{cursor:pointer;font-weight:600}}
-</style></head><body><main>
+{READER.with_suffix(".css").read_text("utf-8")}</style></head><body><main>
 <header><a href="{watch}"><img src="https://i.ytimg.com/vi/{video['id']}/mqdefault.jpg" alt="Watch on YouTube"></a>
 <div><h1><a href="{watch}">{e(video['title'])}</a></h1><p class="meta">{e(video['channel'])}, {clock(video['duration'])}</p></div></header>
 <p class="tldr">{e(summary['tldr'])}</p>
@@ -417,7 +418,7 @@ details{{margin-top:40px;border-top:1px solid var(--line);padding-top:16px}}summ
 <h2>Sections</h2>{sections}
 <details><summary>Full transcript</summary><div lang="">{transcript}</div></details>
 <p class="meta">Summary by {e(model)}, from {e(origin)}.</p>
-</main></body></html>"""
+</main><script type="module">{READER.read_text("utf-8")}</script></body></html>"""
 
 
 def transcribe_audio(video, settings, send):
