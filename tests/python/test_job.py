@@ -42,6 +42,13 @@ SUMMARY = {
 }
 SPEECH = {"segments": [{"start": 1.2, "end": 4, "text": " spoken words "}]}
 
+GROQ_HEADERS = {
+    "x-ratelimit-limit-requests": "1000",
+    "x-ratelimit-remaining-requests": "988",
+    "x-ratelimit-reset-requests": "2m59.56s",
+    "x-ratelimit-limit-tokens": "8000",
+}
+
 
 def reply(status=200, body=None, headers=None, reason="Reason"):
     r = requests.Response()
@@ -119,7 +126,8 @@ def error_of(**request):
 
 def test_captions_to_saved_summary(youtube, provider):
     provider.replies = [summary_reply()]
-    *progress, done = run()
+    sent = run()
+    progress, done = [m for m in sent if m["type"] == "progress"], sent[-1]
     assert [(p["step"], p["source"]) for p in progress] == [(0, "captions"), (1, "captions"), (2, "captions")]
     assert done["type"] == "done"
     assert done["summary"] == SUMMARY
@@ -157,6 +165,63 @@ def test_other_provider_takes_over_and_says_why(youtube, provider):
     done = run()[-1]
     assert done["notes"] == ["Groq's limit is used up for about 2 min."]
     assert done["model"] == "picked/by-router on OpenRouter"
+
+
+def limits_in(sent):
+    return [message for message in sent if message["type"] == "limits"]
+
+
+def test_groq_limits_are_reported_with_a_summary(youtube, provider):
+    provider.replies = [summary_reply()]
+    provider.replies[0].headers.update(GROQ_HEADERS)
+    sent = run()
+    assert limits_in(sent) == [
+        {
+            "type": "limits",
+            "model": "openai/gpt-oss-120b",
+            "requests": {"limit": 1000, "remaining": 988, "resetSeconds": 180},
+            "tokensPerMinute": 8000,
+        },
+    ]
+    assert sent[-1]["type"] == "done"
+
+
+def test_a_groq_refusal_reports_when_to_retry_even_if_openrouter_takes_over(youtube, provider):
+    provider.replies = [reply(429, {}, {"retry-after": "61"}), summary_reply()]
+    sent = run()
+    assert limits_in(sent) == [{"type": "limits", "model": "openai/gpt-oss-120b", "retrySeconds": 61}]
+    assert sent[-1]["model"].endswith("on OpenRouter")
+
+
+def test_a_groq_reply_without_limits_still_says_the_model_answered(youtube, provider):
+    provider.replies = [reply(body=SPEECH), summary_reply()]
+    assert limits_in(run(source="audio")) == [
+        {"type": "limits", "model": "whisper"},
+        {"type": "limits", "model": "openai/gpt-oss-120b"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"x-ratelimit-limit-requests": "1000"},
+        GROQ_HEADERS | {"x-ratelimit-remaining-requests": "many", "x-ratelimit-limit-tokens": "8k"},
+        GROQ_HEADERS | {"x-ratelimit-reset-requests": "soon", "x-ratelimit-limit-tokens": ""},
+        {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"},
+    ],
+)
+def test_limits_that_cannot_be_read_never_break_a_job(youtube, provider, headers):
+    provider.replies = [summary_reply()]
+    provider.replies[0].headers.update(headers)
+    sent = run()
+    assert limits_in(sent) == [{"type": "limits", "model": "openai/gpt-oss-120b"}]
+    assert sent[-1]["summary"] == SUMMARY
+
+
+def test_openrouter_replies_report_no_limits(youtube, provider):
+    provider.replies = [summary_reply()]
+    provider.replies[0].headers.update(GROQ_HEADERS)
+    assert limits_in(run(settings={"summaryPrimary": "openrouter"})) == []
 
 
 def test_models_without_strict_json_are_asked_again(youtube, provider):
@@ -199,7 +264,7 @@ def test_silent_and_oversized_audio_fall_back_to_captions(youtube, provider, mon
 def test_provider_failures_are_explained(provider, answer, code, text):
     provider.replies = [answer]
     with pytest.raises(host.ProviderError, match="Groq") as failure:
-        host.post("groq", "/x", SETTINGS)
+        host.post("groq", "/x", SETTINGS, [].append, json={"model": "m"})
     assert failure.value.code == code
     assert text in str(failure.value)
 
@@ -332,7 +397,7 @@ def test_messages_over_native_messaging(talk, youtube, provider, monkeypatch):
     provider.replies = [summary_reply()]
     request = {"type": "summarize", "url": URL, "language": "English", "source": "captions", "settings": SETTINGS}
     replies, _ = talk(request)
-    assert [r["type"] for r in replies] == ["progress", "progress", "progress", "done"]
+    assert [r["type"] for r in replies] == ["progress", "progress", "progress", "limits", "done"]
     assert talk({"type": "load", "id": VID})[0][0]["summary"] == SUMMARY
     monkeypatch.setattr(host.webbrowser, "open", lambda _url: None)
     assert talk({"type": "open", "id": VID}) == ([{"type": "opened"}], None)

@@ -9,7 +9,7 @@ function event() {
   return { addListener: (f) => listeners.push(f), emit: (...args) => listeners.map((f) => f(...args)) };
 }
 
-function storageArea(data, changed) {
+function storageArea(data, changed, area) {
   const pick = (query) => {
     if (query === undefined) return data;
     if (typeof query === "string") return query in data ? { [query]: data[query] } : {};
@@ -18,8 +18,16 @@ function storageArea(data, changed) {
   return {
     data,
     get: async (query) => structuredClone(pick(query)),
-    set: async (items) => { Object.assign(data, structuredClone(items)); changed.emit(); },
-    remove: async (key) => { delete data[key]; changed.emit(); },
+    set: async (items) => {
+      const changes = Object.fromEntries(Object.entries(items).map(([key, newValue]) => [key, { oldValue: data[key], newValue }]));
+      Object.assign(data, structuredClone(items));
+      changed.emit(changes, area);
+    },
+    remove: async (keys) => {
+      const changes = Object.fromEntries([keys].flat().filter((key) => key in data).map((key) => [key, { oldValue: data[key] }]));
+      for (const key of [keys].flat()) delete data[key];
+      changed.emit(changes, area);
+    },
   };
 }
 
@@ -33,7 +41,7 @@ export function fakeChrome({ tab, local = {}, session = {} } = {}) {
     sidePanel: { setPanelBehavior: vi.fn() },
     scripting: { executeScript: vi.fn() },
     tabs: { query: vi.fn(async () => chrome.tab ? [chrome.tab] : []), onActivated: event(), onUpdated: event() },
-    storage: { local: storageArea(local, changed), session: storageArea(session, changed), onChanged: changed },
+    storage: { local: storageArea(local, changed, "local"), session: storageArea(session, changed, "session"), onChanged: changed },
     runtime: {
       lastError: undefined,
       onMessage: event(),

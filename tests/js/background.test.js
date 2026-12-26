@@ -118,3 +118,20 @@ test("opening the full page reports what went wrong", () => {
 test("unknown messages are ignored", () => {
   expect(tell({ type: "other" })).not.toHaveBeenCalled();
 });
+
+test("Groq limits are kept per model with the time, without touching the job or keeping the key", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(5000);
+  const port = await start();
+  const before = structuredClone(job());
+  const requests = { limit: 1000, remaining: 988, resetSeconds: 180 };
+  port.onMessage.emit({ type: "limits", model: "whisper-large-v3" });
+  port.onMessage.emit({ type: "limits", model: "openai/gpt-oss-120b", requests, tokensPerMinute: 8000 });
+  expect(chrome.storage.local.data).toEqual({
+    groqKey: "gsk_secret",
+    "groqLimits:whisper-large-v3": { at: 5000 },
+    "groqLimits:openai/gpt-oss-120b": { at: 5000, requests, tokensPerMinute: 8000 },
+  });
+  expect(job()).toEqual(before);
+  port.onMessage.emit({ type: "done", summary: "new" });
+  expect(job().status).toBe("done");
+});
