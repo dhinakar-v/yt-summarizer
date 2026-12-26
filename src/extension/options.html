@@ -8,34 +8,43 @@
   <p class="mut">Models and providers save as you change them. Keys stay in this Brave profile, unencrypted, and are sent only to their own provider.</p>
 
   <h2>API keys</h2>
-  <div class="field key" data-provider="groq">
-    <label for="groqKey">Groq</label>
-    <form class="row add" hidden><input id="groqKey" type="password" placeholder="Paste your Groq key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for Groq">Save key</button></form>
-    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for Groq">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for Groq">Delete</button></div>
-    <p class="status" id="groqStatus" role="status"></p>
-    <p class="status">Fast, with a small free limit. <a href="https://console.groq.com/keys" target="_blank">Manage your Groq keys</a></p>
-  </div>
-  <div class="field key" data-provider="openrouter">
-    <label for="openrouterKey">OpenRouter</label>
-    <form class="row add" hidden><input id="openrouterKey" type="password" placeholder="Paste your OpenRouter key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for OpenRouter">Save key</button></form>
-    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for OpenRouter">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for OpenRouter">Delete</button></div>
-    <p class="status" id="openrouterStatus" role="status"></p>
-    <p class="status">Has free models, which can be busy, and paid ones. <a href="https://openrouter.ai/settings/keys" target="_blank">Manage your OpenRouter keys</a></p>
-  </div>
-  <div class="field key" data-provider="fish">
-    <label for="fishKey">Fish Audio</label>
-    <form class="row add" hidden><input id="fishKey" type="password" placeholder="Paste your Fish Audio key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for Fish Audio">Save key</button></form>
-    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for Fish Audio">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for Fish Audio">Delete</button></div>
-    <p class="status" id="fishStatus" role="status"></p>
-    <p class="status">Only for listening. Has a free voice model. <a href="https://fish.audio/app/api-keys" target="_blank">Manage your Fish Audio keys</a></p>
-  </div>
-  <div class="field key" data-provider="elevenlabs">
-    <label for="elevenlabsKey">ElevenLabs</label>
-    <form class="row add" hidden><input id="elevenlabsKey" type="password" placeholder="Paste your ElevenLabs key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for ElevenLabs">Save key</button></form>
-    <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for ElevenLabs">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for ElevenLabs">Delete</button></div>
-    <p class="status" id="elevenlabsStatus" role="status"></p>
-    <p class="status">Only for listening. Has free credits each month. The key needs Access to Text to Speech, and to User to show your credits. <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank">Manage your ElevenLabs keys</a></p>
-  </div>
+  <p id="start" class="start" hidden><strong>Start here.</strong> Add a Groq or OpenRouter key. One is enough. The other two are optional, for listening.</p>
+  <details class="card key" data-provider="groq">
+    <summary><span class="name">Groq</span> <span class="role">Transcribes, summarizes</span> <span class="brief"></span> <span class="problem"></span></summary>
+    <div class="body">
+      <form class="row add" hidden><input id="groqKey" aria-label="Groq key" type="password" placeholder="Paste your Groq key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for Groq">Save key</button></form>
+      <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for Groq">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for Groq">Delete</button></div>
+      <p class="status" id="groqStatus" role="status"></p>
+      <p class="status">Fast, with a small free limit. <a href="https://console.groq.com/keys" target="_blank">Manage your Groq keys</a></p>
+    </div>
+  </details>
+  <details class="card key" data-provider="openrouter">
+    <summary><span class="name">OpenRouter</span> <span class="role">Transcribes, summarizes, reads aloud</span> <span class="brief"></span> <span class="problem"></span></summary>
+    <div class="body">
+      <form class="row add" hidden><input id="openrouterKey" aria-label="OpenRouter key" type="password" placeholder="Paste your OpenRouter key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for OpenRouter">Save key</button></form>
+      <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for OpenRouter">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for OpenRouter">Delete</button></div>
+      <p class="status" id="openrouterStatus" role="status"></p>
+      <p class="status">Has free models, which can be busy, and paid ones. <a href="https://openrouter.ai/settings/keys" target="_blank">Manage your OpenRouter keys</a></p>
+    </div>
+  </details>
+  <details class="card key" data-provider="fish">
+    <summary><span class="name">Fish Audio</span> <span class="role">Reads aloud</span> <span class="brief"></span> <span class="problem"></span></summary>
+    <div class="body">
+      <form class="row add" hidden><input id="fishKey" aria-label="Fish Audio key" type="password" placeholder="Paste your Fish Audio key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for Fish Audio">Save key</button></form>
+      <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for Fish Audio">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for Fish Audio">Delete</button></div>
+      <p class="status" id="fishStatus" role="status"></p>
+      <p class="status">Only for listening. Has a free voice model. <a href="https://fish.audio/app/api-keys" target="_blank">Manage your Fish Audio keys</a></p>
+    </div>
+  </details>
+  <details class="card key" data-provider="elevenlabs">
+    <summary><span class="name">ElevenLabs</span> <span class="role">Reads aloud</span> <span class="brief"></span> <span class="problem"></span></summary>
+    <div class="body">
+      <form class="row add" hidden><input id="elevenlabsKey" aria-label="ElevenLabs key" type="password" placeholder="Paste your ElevenLabs key" autocomplete="off" spellcheck="false"><button type="submit" class="small-button" aria-label="Save key for ElevenLabs">Save key</button></form>
+      <div class="row saved" hidden><code class="masked"></code><button type="button" class="small-button test" aria-label="Test key for ElevenLabs">Test key</button><button type="button" class="small-button delete" aria-label="Delete key for ElevenLabs">Delete</button></div>
+      <p class="status" id="elevenlabsStatus" role="status"></p>
+      <p class="status">Only for listening. Has free credits each month. The key needs Access to Text to Speech, and to User to show your credits. <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank">Manage your ElevenLabs keys</a></p>
+    </div>
+  </details>
 
   <h2>Transcription</h2>
   <div class="field">
@@ -43,8 +52,20 @@
     <select id="audioPrimary"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option></select>
     <p class="status" id="audioFallback"></p>
   </div>
-  <div class="field"><label for="groqAudioModel">Groq model</label><select id="groqAudioModel"></select><p class="status" id="groqAudioModelStatus"></p><p class="status" id="groqAudioModelLimits"></p></div>
-  <div class="field"><label for="openrouterAudioModel">OpenRouter model</label><select id="openrouterAudioModel"></select><p class="status" id="openrouterAudioModelStatus"></p><p class="status" id="openrouterAudioModelLimits"></p></div>
+  <div id="audioCards">
+    <details class="card">
+      <summary><span class="name">Groq</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="groqAudioModel">Groq model</label><select id="groqAudioModel"></select><p class="status" id="groqAudioModelStatus"></p><p class="status" id="groqAudioModelLimits"></p></div>
+      </div>
+    </details>
+    <details class="card">
+      <summary><span class="name">OpenRouter</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="openrouterAudioModel">OpenRouter model</label><select id="openrouterAudioModel"></select><p class="status" id="openrouterAudioModelStatus"></p><p class="status" id="openrouterAudioModelLimits"></p></div>
+      </div>
+    </details>
+  </div>
 
   <h2>Summary</h2>
   <div class="field">
@@ -52,27 +73,63 @@
     <select id="summaryPrimary"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option></select>
     <p class="status" id="summaryFallback"></p>
   </div>
-  <div class="field"><label for="groqModel">Groq model</label><select id="groqModel"></select><p class="status" id="groqModelStatus"></p><p class="status" id="groqModelLimits"></p></div>
-  <div class="field"><label for="openrouterModel">OpenRouter model</label><select id="openrouterModel"></select><p class="status" id="openrouterModelStatus"></p><p class="status" id="openrouterModelLimits"></p></div>
+  <div id="summaryCards">
+    <details class="card">
+      <summary><span class="name">Groq</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="groqModel">Groq model</label><select id="groqModel"></select><p class="status" id="groqModelStatus"></p><p class="status" id="groqModelLimits"></p></div>
+      </div>
+    </details>
+    <details class="card">
+      <summary><span class="name">OpenRouter</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="openrouterModel">OpenRouter model</label><select id="openrouterModel"></select><p class="status" id="openrouterModelStatus"></p><p class="status" id="openrouterModelLimits"></p></div>
+      </div>
+    </details>
+  </div>
 
   <h2>Listen</h2>
-  <div class="field">
-    <label for="listenPrimary">Primary service</label>
-    <select id="listenPrimary"><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option><option value="phonon">Phonon (on this PC)</option></select>
+  <div class="pair">
+    <div class="field">
+      <label for="listenPrimary">Primary service</label>
+      <select id="listenPrimary"><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option><option value="phonon">Phonon (on this PC)</option></select>
+    </div>
+    <div class="field">
+      <label for="listenFallback">Fallback service</label>
+      <select id="listenFallback"><option value="none">None</option><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option><option value="phonon">Phonon (on this PC)</option></select>
+    </div>
   </div>
-  <div class="field">
-    <label for="listenFallback">Fallback service</label>
-    <select id="listenFallback"><option value="none">None</option><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option><option value="phonon">Phonon (on this PC)</option></select>
-    <p class="status" id="listenStatus"></p>
+  <p class="status" id="listenStatus"></p>
+  <div id="listenCards">
+    <details class="card">
+      <summary><span class="name">Fish Audio</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="fishSpeechModel">Fish Audio model</label><select id="fishSpeechModel"></select><p class="status" id="fishSpeechModelStatus"></p><p class="status" id="fishSpeechModelLimits"></p></div>
+        <div class="field"><label for="fishVoice">Fish Audio voice</label><select id="fishVoice"></select><p class="status" id="fishVoiceStatus"></p></div>
+      </div>
+    </details>
+    <details class="card">
+      <summary><span class="name">ElevenLabs</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="elevenlabsSpeechModel">ElevenLabs model</label><select id="elevenlabsSpeechModel"></select><p class="status" id="elevenlabsSpeechModelStatus"></p><p class="status" id="elevenlabsSpeechModelLimits"></p></div>
+        <div class="field"><label for="elevenlabsVoice">ElevenLabs voice</label><select id="elevenlabsVoice"></select><p class="status" id="elevenlabsVoiceStatus"></p></div>
+      </div>
+    </details>
+    <details class="card">
+      <summary><span class="name">OpenRouter</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="openrouterSpeechModel">OpenRouter model</label><select id="openrouterSpeechModel"></select><p class="status" id="openrouterSpeechModelStatus"></p><p class="status" id="openrouterSpeechModelLimits"></p></div>
+        <div class="field"><label for="openrouterVoice">OpenRouter voice</label><select id="openrouterVoice"></select><p class="status" id="openrouterVoiceStatus"></p></div>
+      </div>
+    </details>
+    <details class="card">
+      <summary><span class="name">Phonon</span> <span class="role"></span> <span class="brief"></span> <span class="problem"></span></summary>
+      <div class="body">
+        <div class="field"><label for="phononSpeechModel">Phonon model</label><select id="phononSpeechModel"></select><p class="status" id="phononSpeechModelStatus"></p><p class="status" id="phononSpeechModelLimits"></p><p class="status">Needs no key. The first time you listen, it downloads the model, about 65 MB. After that it works offline.</p></div>
+        <div class="field"><label for="phononVoice">Phonon voice</label><select id="phononVoice"></select><p class="status" id="phononVoiceStatus"></p></div>
+      </div>
+    </details>
   </div>
-  <div class="field"><label for="fishSpeechModel">Fish Audio model</label><select id="fishSpeechModel"></select><p class="status" id="fishSpeechModelStatus"></p><p class="status" id="fishSpeechModelLimits"></p></div>
-  <div class="field"><label for="fishVoice">Fish Audio voice</label><select id="fishVoice"></select><p class="status" id="fishVoiceStatus"></p></div>
-  <div class="field"><label for="elevenlabsSpeechModel">ElevenLabs model</label><select id="elevenlabsSpeechModel"></select><p class="status" id="elevenlabsSpeechModelStatus"></p><p class="status" id="elevenlabsSpeechModelLimits"></p></div>
-  <div class="field"><label for="elevenlabsVoice">ElevenLabs voice</label><select id="elevenlabsVoice"></select><p class="status" id="elevenlabsVoiceStatus"></p></div>
-  <div class="field"><label for="openrouterSpeechModel">OpenRouter model</label><select id="openrouterSpeechModel"></select><p class="status" id="openrouterSpeechModelStatus"></p><p class="status" id="openrouterSpeechModelLimits"></p></div>
-  <div class="field"><label for="openrouterVoice">OpenRouter voice</label><select id="openrouterVoice"></select><p class="status" id="openrouterVoiceStatus"></p></div>
-  <div class="field"><label for="phononSpeechModel">Phonon model</label><select id="phononSpeechModel"></select><p class="status" id="phononSpeechModelStatus"></p><p class="status" id="phononSpeechModelLimits"></p><p class="status">Needs no key. The first time you listen, it downloads the model, about 65 MB. After that it works offline.</p></div>
-  <div class="field"><label for="phononVoice">Phonon voice</label><select id="phononVoice"></select><p class="status" id="phononVoiceStatus"></p></div>
 </main>
 <script type="module" src="options.js"></script>
 </html>

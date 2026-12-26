@@ -11,7 +11,7 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 - Summaries in English, Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati or Punjabi.
 - Groq or OpenRouter as the primary provider for each job, with the other as an automatic fallback.
 - A recording of any English summary in a natural voice from Fish Audio, ElevenLabs, OpenRouter or a model that runs on your PC, made when you ask for it.
-- Your usage and limits under each model in settings, with the time they reset when the provider reports it.
+- Your usage and limits for each model in settings, with the time they reset when the provider reports it.
 - The last 50 summaries saved on your PC, so a video isn't summarized again unless you ask.
 - Nothing running in the background. The browser starts the helper when it's needed, and it exits when it's done.
 
@@ -54,7 +54,9 @@ The panel says when a fallback was used, and why. Free models have their own rat
 
 ## Usage and limits
 
-Settings shows a line under each model whose provider has a key:
+In settings, each provider has a row with its role, the chosen model or voice and what is left of its limit. Open the row to change the model and see the details. Problems, such as a reached limit or a rejected key, show in red on the row itself.
+
+These are the limits it shows for providers with a key:
 
 | Provider | What it shows | Where it comes from |
 |---|---|---|
