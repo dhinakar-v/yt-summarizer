@@ -18,11 +18,12 @@ class FakeAudio {
   constructor(src) {
     this.src = src;
     sounds.push(this);
-    queueMicrotask(() => FakeAudio.broken ? this.onerror() : this.onloadedmetadata());
+    if (!FakeAudio.slow) queueMicrotask(() => FakeAudio.broken ? this.onerror() : this.onloadedmetadata());
   }
   play() {
     if (FakeAudio.blocked) return Promise.reject(new Error("blocked"));
     this.paused = false;
+    if (FakeAudio.cutShort) return Promise.reject(new DOMException("a newer play or pause", "AbortError"));
     return Promise.resolve();
   }
   pause() { this.paused = true; }
@@ -38,7 +39,7 @@ class FakeAudio {
 
 async function open({ page = PAGE, local = KEYS, search = `?id=${ID}` } = {}) {
   sounds = [];
-  Object.assign(FakeAudio, { broken: false, blocked: false });
+  Object.assign(FakeAudio, { broken: false, blocked: false, slow: false, cutShort: false });
   chrome = fakeChrome({ local: { ...local } });
   vi.stubGlobal("Audio", FakeAudio);
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -193,6 +194,59 @@ test("a failure is explained and can be tried again", async () => {
   await vi.waitFor(() => expect(status()).toContain("The helper stopped unexpectedly."));
 });
 
+const ONE_PART = [{ type: "audio", part: 0, mime: "audio/mpeg", data: "QUJD", last: true }, { type: "spoken", service: "fish", notes: [] }];
+const settle = () => new Promise((r) => setTimeout(r));
+
+test("clicking Listen twice only makes the audio once", async () => {
+  await open();
+  press("Listen");
+  press("Listen");
+  await settle();
+  expect(chrome.ports).toHaveLength(2);
+});
+
+test("cancelling while the audio loads keeps the player closed, and nothing is left in memory", async () => {
+  await open();
+  FakeAudio.slow = true;
+  press("Listen");
+  await vi.waitFor(() => expect(chrome.ports).toHaveLength(2));
+  say(...ONE_PART);
+  await vi.waitFor(() => expect(sounds).toHaveLength(1));
+  press("Cancel");
+  sounds[0].onerror();
+  await settle();
+  expect(bar().hidden).toBe(true);
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  press("Listen");
+  await vi.waitFor(() => expect(chrome.ports).toHaveLength(3));
+  say(...ONE_PART);
+  await vi.waitFor(() => expect(sounds).toHaveLength(2));
+  press("Cancel");
+  sounds[1].onloadedmetadata();
+  await settle();
+  expect(bar().hidden).toBe(true);
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+});
+
+test("a problem moves focus to Try again, which is described by the message", async () => {
+  await open({ local: {} });
+  press("Listen");
+  await vi.waitFor(() => expect(status()).toContain("API key"));
+  expect(document.activeElement).toBe(named("Try again"));
+  expect(document.getElementById(document.activeElement.getAttribute("aria-describedby")).textContent).toBe(status());
+});
+
+test("skipping quickly doesn't make a playing summary look paused", async () => {
+  await open({ page: long("Trunks are long.") });
+  await listen();
+  FakeAudio.cutShort = true;
+  press("Next part");
+  await settle();
+  named("Pause");
+  sounds[1].end();
+  expect(playing()).toBe(2);
+});
+
 test("audio the browser can't read is reported", async () => {
   await open();
   FakeAudio.broken = true;
@@ -313,6 +367,15 @@ test("if the browser won't start the sound by itself, Play is offered", async ()
   FakeAudio.blocked = true;
   press("Play");
   await vi.waitFor(() => named("Play"));
+});
+
+test("a refusal is kept when the day changes", async () => {
+  const refused = { refusedAt: 1, retrySeconds: 3600 };
+  await open({ local: { ...KEYS, "speechUsage:fish": { day: "Fri Dec 25 2020", requests: 9, characters: 900, ...refused } } });
+  press("Listen");
+  await vi.waitFor(() => expect(chrome.ports).toHaveLength(2));
+  say({ type: "used", service: "fish", characters: 100 });
+  await vi.waitFor(() => expect(chrome.storage.local.data["speechUsage:fish"]).toMatchObject({ requests: 1, characters: 100, ...refused }));
 });
 
 test("new recordings are counted per service for today, and refusals are kept with their time", async () => {

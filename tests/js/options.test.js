@@ -33,7 +33,7 @@ let chrome;
 afterEach(() => vi.useRealTimers());
 
 async function open(local = {}, statuses = {}, usage = {}) {
-  chrome = fakeChrome({ local });
+  chrome = fakeChrome({ local: { ...local } });
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const status = statuses[url] ?? 200;
     if (status === "offline") throw new TypeError("Failed to fetch");
@@ -404,4 +404,63 @@ test("deleting a voice service's key clears its limits", async () => {
   vi.stubGlobal("confirm", () => true);
   field("elevenlabs").querySelector(".delete").click();
   await vi.waitFor(() => expect($("elevenlabsSpeechModelLimits").textContent).toBe(""));
+});
+
+/** Hold back the next reply from a URL, and return a function that sends it. */
+function holdNext(url, body) {
+  const answer = fetch.getMockImplementation();
+  let send;
+  fetch.mockImplementation((asked, options) => {
+    if (asked !== url || send) return answer(asked, options);
+    return new Promise((resolve) => { send = () => resolve(new Response(JSON.stringify(body))); });
+  });
+  return async () => {
+    await vi.waitFor(() => expect(send).toBeDefined());
+    return send;
+  };
+}
+const used = (service, requests) => chrome.storage.local.set({ [`speechUsage:${service}`]: { day: new Date().toDateString(), requests, characters: 1 } });
+
+test.each([
+  ["openrouter", `${OPENROUTER}/key`, { data: { ...USAGE, free_model_daily_requests: { limit: 50, remaining: 49 } } }, "38 of 50", "49 of 50"],
+  ["elevenlabs", `${ELEVEN}/user/subscription`, { character_count: 0, character_limit: 10000 }, "9,526 of", "10,000 of"],
+])("a slow older usage reply never replaces a newer one: %s", async (service, url, old, newer, older) => {
+  await open(VOICE_KEYS, {}, { data: USAGE });
+  await says(`${service}SpeechModelLimits`, newer);
+  const held = holdNext(url, old);
+  await used(service, 1);
+  const send = await held();
+  await used(service, 2);
+  await says(`${service}SpeechModelLimits`, "2 recordings");
+  send();
+  await new Promise((r) => setTimeout(r, 20));
+  expect($(`${service}SpeechModelLimits`).textContent).toContain(newer);
+  expect($(`${service}SpeechModelLimits`).textContent).not.toContain(older);
+});
+
+test("voices of a model picked earlier never replace those of the current one", async () => {
+  await open(VOICE_KEYS);
+  await vi.waitFor(() => expect($("openrouterVoice").options).toHaveLength(2));
+  const two = (a, b) => ({ data: [speaks("heygen/heygen-voice-1-turbo:free", { values: a }), speaks("other:free", { values: b })] });
+  const held = holdNext(`${OPENROUTER}/audio/speech/models`, two(["old"], ["old"]));
+  await chrome.storage.local.set({ openrouterSpeechModel: "other:free" });
+  const send = await held();
+  await chrome.storage.local.set({ openrouterSpeechModel: "heygen/heygen-voice-1-turbo:free" });
+  await vi.waitFor(() => expect($("openrouterVoice").options).toHaveLength(2));
+  send();
+  await new Promise((r) => setTimeout(r, 20));
+  expect([...$("openrouterVoice").options].map((o) => o.value)).toEqual(["nadine", "bram"]);
+});
+
+test("credits without a reset time leave it out", async () => {
+  await open(VOICE_KEYS, { [`${ELEVEN}/user/subscription`]: { status: 200, body: { character_count: 0, character_limit: 100, next_character_count_reset_unix: null } } });
+  await says("elevenlabsSpeechModelLimits", "100 of 100 credits left");
+  expect($("elevenlabsSpeechModelLimits").textContent).not.toMatch(/Resets|1970|Invalid/);
+});
+
+test("a refusal shows until its time is up, even past midnight, but yesterday's count doesn't", async () => {
+  at(new Date(2026, 11, 27, 0, 5).getTime());
+  await open({ ...VOICE_KEYS, "speechUsage:fish": { day: "Sat Dec 26 2026", requests: 7, characters: 70, refusedAt: today(23, 50), retrySeconds: 3600 } });
+  await says("fishSpeechModelLimits", "Limit reached. Try again after ");
+  expect($("fishSpeechModelLimits").textContent).toContain("0 recordings");
 });

@@ -84,6 +84,13 @@ async function getJson(url, key, headers = (key) => ({ Authorization: `Bearer ${
   throw Object.assign(new Error(`Error ${reply.status}`), { status: reply.status, lacksPermission: body?.detail?.status === "missing_permissions" });
 }
 
+// Lookups overlap, so only the latest one for each part of the page may change it.
+const latest = {};
+function startLookup(part) {
+  const turn = latest[part] = (latest[part] ?? 0) + 1;
+  return () => latest[part] === turn;
+}
+
 const rejected = (error) => [401, 403].includes(error.status) && !error.lacksPermission;
 const NO_USER_ACCESS = "This key can't read your credits. In ElevenLabs, set its User permission to Access.";
 
@@ -94,12 +101,15 @@ function setStatus(id, text, kind = "") {
 
 async function fillModels(provider, suffix) {
   const id = provider + suffix, select = $(id), status = `${id}Status`, { name, models, needsKeyToList } = PROVIDERS[provider];
+  const isLatest = startLookup(id);
   const { [id]: chosen, [`${provider}Key`]: key } = await loadSettings();
+  if (!isLatest()) return;
   const option = (model) => new Option(model, model, false, model === chosen);
   select.replaceChildren(option(chosen));
   if (needsKeyToList && !key) return setStatus(status, `Add a ${name} key to see its other models.`);
   try {
     const groups = await models(suffix, key);
+    if (!isLatest()) return;
     const listed = Object.values(groups).flat().includes(chosen);
     select.replaceChildren(...(listed ? [] : [option(chosen)]), ...Object.entries(groups).map(([label, ids]) => {
       const group = Object.assign(document.createElement("optgroup"), { label });
@@ -108,23 +118,25 @@ async function fillModels(provider, suffix) {
     }));
     setStatus(status, listed ? "" : `${name} no longer lists this model. Pick another one.`, listed ? "" : "bad");
   } catch (e) {
-    setStatus(status, rejected(e) ? `${name} rejected the saved key, so its models can't be listed.`
+    if (isLatest()) setStatus(status, rejected(e) ? `${name} rejected the saved key, so its models can't be listed.`
       : `Couldn't load the model list from ${name}. Reload this page to try again.`, "bad");
   }
 }
 
 async function fillVoices(service) {
   const id = `${service}Voice`, select = $(id), status = `${id}Status`, { name, voices, needsKeyForVoices } = PROVIDERS[service];
-  const settings = await loadSettings(), chosen = settings[id];
+  const isLatest = startLookup(id), settings = await loadSettings(), chosen = settings[id];
+  if (!isLatest()) return;
   select.replaceChildren(new Option(chosen, chosen));
   if (needsKeyForVoices && !settings[`${service}Key`]) return setStatus(status, `Add a${/^[AEIOU]/.test(name) ? "n" : ""} ${name} key to see its voices.`);
   try {
     const found = await voices(settings), listed = found.some((v) => v.id === chosen);
+    if (!isLatest()) return;
     select.replaceChildren(...(listed ? [] : [new Option(chosen, chosen)]), ...found.map((v) => new Option(v.name, v.id)));
     select.value = chosen;
     setStatus(status, listed ? "" : `${name} no longer lists this voice. Pick another one.`, listed ? "" : "bad");
   } catch (e) {
-    setStatus(status, rejected(e) ? `${name} rejected the saved key, so its voices can't be listed.`
+    if (isLatest()) setStatus(status, rejected(e) ? `${name} rejected the saved key, so its voices can't be listed.`
       : `Couldn't load the voices from ${name}. Reload this page to try again.`, "bad");
   }
 }
@@ -181,8 +193,10 @@ function openrouterLimits(model, { free_model_daily_requests: free, usage_daily,
 }
 
 async function showOpenRouterLimits() {
+  const isLatest = startLookup("openrouterLimits");
   const { openrouterKey: key } = await loadSettings(), { suffixes } = PROVIDERS.openrouter;
   const show = (suffix, { text, kind }) => setStatus(`openrouter${suffix}Limits`, text, kind);
+  if (!isLatest()) return;
   if (!key) return suffixes.forEach((suffix) => show(suffix, { text: "" }));
   let lines;
   try {
@@ -198,7 +212,7 @@ async function showOpenRouterLimits() {
       : "Couldn't load your usage from OpenRouter. Reload this page to try again.";
     lines = suffixes.map(() => ({ text, kind: "bad" }));
   }
-  if ((await loadSettings()).openrouterKey !== key) return; // the key changed meanwhile, and that started a newer lookup
+  if (!isLatest()) return;
   suffixes.forEach((suffix, i) => show(suffix, lines[i]));
 }
 
@@ -207,11 +221,11 @@ const joinLimits = (...lines) => ({ text: lines.map((l) => l.text).filter(Boolea
 /** What this browser recorded about a speech service: its refusals and what it made today. */
 async function speechUse(service) {
   const id = SPEECH_USE + service, saved = (await chrome.storage.local.get(id))[id];
-  const { requests, characters, refusedAt, retrySeconds = 0 } = saved?.day === new Date().toDateString() ? saved : { requests: 0, characters: 0 };
-  const retry = refusedAt + retrySeconds * 1000;
+  const isToday = saved?.day === new Date().toDateString(), { requests, characters } = isToday ? saved : { requests: 0, characters: 0 };
+  const { refusedAt = 0, retrySeconds = 0 } = saved ?? {}, retry = refusedAt + retrySeconds * 1000;
   return {
-    refusal: !refusedAt ? { text: "" } : retry > Date.now() ? { text: `Limit reached. Try again after ${resetTime(retry)}.`, kind: "bad" }
-      : { text: `Last refused for its limit ${clock(refusedAt)}.` },
+    refusal: retry > Date.now() ? { text: `Limit reached. Try again after ${resetTime(retry)}.`, kind: "bad" }
+      : new Date(refusedAt).toDateString() !== new Date().toDateString() ? { text: "" } : { text: `Last refused for its limit ${clock(refusedAt)}.` },
     today: { text: `${count(requests)} ${requests === 1 ? "recording" : "recordings"} and ${count(characters)} characters today in this browser.` },
   };
 }
@@ -223,19 +237,21 @@ async function showFishLimits() {
 }
 
 async function showElevenLabsLimits() {
-  const { elevenlabsKey: key } = await loadSettings(), { refusal, today } = await speechUse("elevenlabs");
+  const isLatest = startLookup("elevenlabsLimits"), { elevenlabsKey: key } = await loadSettings();
   const show = ({ text, kind }) => setStatus("elevenlabsSpeechModelLimits", text, kind);
+  if (!isLatest()) return;
   if (!key) return show({ text: "" });
   let credits;
   try {
     const account = await getJson(PROVIDERS.elevenlabs.testUrl, key, PROVIDERS.elevenlabs.headers);
     const { character_count: used, character_limit: limit, next_character_count_reset_unix: resets } = account, left = Math.max(limit - used, 0);
-    credits = { text: `${count(left)} of ${count(limit)} credits left, and each character uses one. Resets ${resetTime(resets * 1000)}.`, kind: left > 0 ? "" : "bad" };
+    credits = { text: `${count(left)} of ${count(limit)} credits left, and each character uses one.${resets ? ` Resets ${resetTime(resets * 1000)}.` : ""}`, kind: left > 0 ? "" : "bad" };
   } catch (e) {
     credits = { kind: "bad", text: e.lacksPermission ? NO_USER_ACCESS : rejected(e) ? "ElevenLabs rejected the saved key, so your usage can't be shown."
       : "Couldn't load your usage from ElevenLabs. Reload this page to try again." };
   }
-  if ((await loadSettings()).elevenlabsKey === key) show(joinLimits(refusal, credits, today)); // unless the key changed meanwhile
+  const { refusal, today } = await speechUse("elevenlabs");
+  if (isLatest()) show(joinLimits(refusal, credits, today));
 }
 
 /** Who reads summaries aloud. Only the primary does, unless it fails. */

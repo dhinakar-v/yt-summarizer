@@ -53,7 +53,7 @@ export function recordSpeechUse({ type, service, characters, retrySeconds }) {
   const id = SPEECH_USE + service;
   lastRecorded = lastRecorded.then(async () => { // one at a time, so that no message is lost
     const saved = (await chrome.storage.local.get(id))[id], day = new Date().toDateString();
-    const today = saved?.day === day ? saved : { day, requests: 0, characters: 0 };
+    const today = saved?.day === day ? saved : { ...saved, day, requests: 0, characters: 0 }; // a refusal can outlast the day
     const news = type === "refused" ? { refusedAt: Date.now(), retrySeconds }
       : { requests: today.requests + 1, characters: today.characters + characters };
     await chrome.storage.local.set({ [id]: { ...today, ...news } });

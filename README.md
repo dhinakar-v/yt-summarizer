@@ -88,6 +88,7 @@ The helper checks your ElevenLabs credits first and stops if there are too few. 
 - API keys are stored unencrypted in your browser profile, and each is sent only to its own provider.
 - The audio goes to the provider that transcribes it, and the transcript goes to the provider that summarizes it.
 - Groq's last reported limits are kept in your browser profile until you delete the Groq key.
+- How much each voice service recorded today is counted in your browser profile.
 - When you choose **Listen**, the summary goes to the voice service you picked, or to its fallback. Check their terms: free plans may keep what you send or use it to improve their models.
 - Summaries, pages, transcripts and recordings are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them.
 - There is no analytics and no server of its own.

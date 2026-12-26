@@ -74,7 +74,9 @@ function createPlayer(parts) {
   let madeWith = ""; // the services and voices `sounds` was made with
   let at = 0; // index of the current part
   let playing = false;
-  let making = null; // the running helper request
+  let run = 0; // counts clicks on Listen and Close, so that a replaced run can tell and give up
+  let busy = false; // whether a run is still getting the audio ready
+  let request = null; // its helper request
   const options = {}; // listenSpeed, listenVolume and listenShortcuts, as in settings.js
 
   const total = () => sounds.reduce((sum, s) => sum + s.duration, 0);
@@ -126,7 +128,9 @@ function createPlayer(parts) {
   function play() {
     setPlaying(true);
     mark(at);
-    sounds[at].play().catch(() => setPlaying(false)); // the browser can refuse sound until you click
+    sounds[at].play().catch((error) => {
+      if (error.name !== "AbortError") setPlaying(false); // the browser can refuse sound until you click
+    });
   }
 
   function pause() {
@@ -156,12 +160,17 @@ function createPlayer(parts) {
     goTo(Math.min(Math.max(part, 0), sounds.length - 1));
   }
 
+  const forget = (old) => old.forEach((sound) => URL.revokeObjectURL(sound.src));
+
   async function loadSound(mime, base64Slices, part) {
     const bytes = Uint8Array.from(atob(base64Slices.join("")), (c) => c.charCodeAt(0));
     const sound = new Audio(URL.createObjectURL(new Blob([bytes], { type: mime })));
     await new Promise((resolve, reject) => {
       sound.onloadedmetadata = resolve;
-      sound.onerror = () => reject(new Error("The browser couldn't play the audio. Try another voice in settings."));
+      sound.onerror = () => {
+        forget([sound]);
+        reject(new Error("The browser couldn't play the audio. Try another voice in settings."));
+      };
     });
     sound.ontimeupdate = () => { if (part === at) showPlace(); };
     sound.onended = () => {
@@ -182,8 +191,9 @@ function createPlayer(parts) {
     makingBox.hidden = face !== "making";
     playerBox.hidden = face !== "player";
     problemButtons.hidden = face !== "problem";
+    bar.hidden = false; // first, since screen readers skip changes to hidden text
     status.textContent = text;
-    bar.hidden = false;
+    if (face === "problem") retryButton.focus();
   }
 
   function apply(changes) {
@@ -195,10 +205,11 @@ function createPlayer(parts) {
     shortcuts.checked = listenShortcuts;
   }
 
-  async function make(choices) {
+  /** Get every part from the helper. Returns false if this run was replaced meanwhile. */
+  async function make(choices, isCurrent) {
     const received = []; // one { mime, slices } per part
     let result;
-    making = askHelper({ type: "speak", id, texts: parts.map((blocks) => blocks.map((b) => b.text).join("\n")), speech: choices }, (message) => {
+    request = askHelper({ type: "speak", id, texts: parts.map((blocks) => blocks.map((b) => b.text).join("\n")), speech: choices }, (message) => {
       const { type, service, ...rest } = message;
       if (type === "speech") showProgress(service, rest.ready, rest.total);
       else if (type === "used" || type === "refused") recordSpeechUse(message);
@@ -206,12 +217,16 @@ function createPlayer(parts) {
       else result = message;
       return type === "spoken";
     });
-    const mine = making;
-    await mine.done;
-    const loaded = await Promise.all(received.map(({ mime, slices }, part) => loadSound(mime, slices, part)));
-    if (making !== mine) return false; // closed meanwhile
-    making = null;
-    for (const old of sounds) URL.revokeObjectURL(old.src);
+    await request.done;
+    const results = await Promise.allSettled(received.map(({ mime, slices }, part) => loadSound(mime, slices, part)));
+    const loaded = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed || !isCurrent()) {
+      forget(loaded);
+      if (failed) throw failed.reason;
+      return false;
+    }
+    forget(sounds);
     sounds = loaded;
     at = 0;
     credit.textContent = [`Voice by ${SPEECH[result.service]}.`, ...result.notes].join(" ");
@@ -219,8 +234,20 @@ function createPlayer(parts) {
   }
 
   async function listen() {
-    if (making || !bar.hidden && sounds.length && !playerBox.hidden) return;
+    if (busy || (!bar.hidden && !playerBox.hidden)) return;
+    const mine = ++run, isCurrent = () => mine === run;
+    busy = true;
+    try {
+      await prepareAndPlay(isCurrent);
+    } catch (error) {
+      if (isCurrent()) show("problem", error.message);
+    }
+    if (isCurrent()) busy = false;
+  }
+
+  async function prepareAndPlay(isCurrent) {
     const settings = await loadSettings(), choices = speechChoices(settings), wanted = JSON.stringify(choices);
+    if (!isCurrent()) return;
     if (!choices.some(({ key }) => key)) {
       const names = choices.map(({ service }) => SPEECH[service]).join(" or ");
       return show("problem", `Add ${/^[AEIOU]/.test(names) ? "an" : "a"} ${names} API key in settings to listen.`);
@@ -230,16 +257,11 @@ function createPlayer(parts) {
       progressText.textContent = "Starting…";
       meter.value = 0;
       cancelButton.focus();
-      try {
-        if (!await make(choices)) return;
-      } catch (error) {
-        making = null;
-        return show("problem", error.message);
-      }
+      if (!await make(choices, isCurrent)) return;
       madeWith = wanted;
     }
     show("player");
-    const { listenSpeed, listenVolume, listenShortcuts } = await loadSettings();
+    const { listenSpeed, listenVolume, listenShortcuts } = settings;
     apply({ listenSpeed, listenVolume, listenShortcuts });
     showPlace();
     playButton.focus();
@@ -247,8 +269,9 @@ function createPlayer(parts) {
   }
 
   function close() {
-    making?.cancel();
-    making = null;
+    run++;
+    if (busy) request?.cancel();
+    busy = false;
     stop();
     bar.hidden = true;
     listenButton.focus();
@@ -288,7 +311,7 @@ function createPlayer(parts) {
   const settingsButton = () => el("button", { type: "button", textContent: "Open settings", onclick: () => chrome.runtime.openOptionsPage() });
   const cancelButton = el("button", { type: "button", textContent: "Cancel", onclick: close });
   const meter = el("progress", { max: 1, value: 0, ariaLabel: "Audio made" });
-  const progressText = el("p");
+  const progressText = el("p", { role: "status" });
   const makingBox = el("div", { className: "controls" }, progressText, meter, cancelButton);
   const playerBox = el("div", {},
     el("div", { className: "controls" },
@@ -304,9 +327,11 @@ function createPlayer(parts) {
     el("div", { className: "options" }, speed.label, volume.label, el("label", {}, "Keyboard shortcuts", shortcuts)),
     el("p", { className: "note", textContent: "K: play or pause. J, L: back or forward 10 seconds. Shift+J, Shift+L: previous or next part. Esc: close." }),
     el("p", { className: "note" }, credit, " ", settingsButton()));
-  const status = el("p", { role: "status" });
+  const status = el("p", { role: "status", id: "listen-problem" });
+  const retryButton = el("button", { type: "button", textContent: "Try again", onclick: listen });
+  retryButton.setAttribute("aria-describedby", status.id);
   const problemButtons = el("div", { className: "options" },
-    el("button", { type: "button", textContent: "Try again", onclick: listen }), settingsButton(),
+    retryButton, settingsButton(),
     el("button", { type: "button", textContent: "Close", onclick: close }));
   const bar = el("section", { className: "player", ariaLabel: "Listen to the summary", lang: "en", hidden: true }, status, makingBox, playerBox, problemButtons);
   const listenButton = el("button", { type: "button", className: "listen", lang: "en", textContent: "Listen", onclick: listen });
