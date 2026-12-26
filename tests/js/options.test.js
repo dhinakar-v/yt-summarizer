@@ -167,8 +167,8 @@ test("times on another day include the date", async () => {
 test("a provider without a key has no limits line", async () => {
   await open({ [GPT]: { at: Date.now(), tokensPerMinute: 8000 } });
   await new Promise((r) => setTimeout(r));
-  for (const line of document.querySelectorAll("[id$=Limits]")) expect(line.textContent).toBe("");
-  expect(document.querySelectorAll("[id$=Limits]")).toHaveLength(7);
+  for (const line of document.querySelectorAll("[id$=Limits]:not([id^=phonon])")) expect(line.textContent).toBe("");
+  expect(document.querySelectorAll("[id$=Limits]")).toHaveLength(8);
 });
 
 const pick = (id, value) => {
@@ -301,10 +301,10 @@ const VOICE_KEYS = { fishKey: "fish-key", elevenlabsKey: "eleven-key", openroute
 const choicesOf = (id) => [...$(id).options].map((o) => [o.value, o.disabled]);
 const label = (id) => document.querySelector(`label[for=${id}]`).textContent;
 
-test("any of the three services can be the primary or the fallback, and picking the fallback as primary swaps them", async () => {
+test("any of the services can be the primary or the fallback, and picking the fallback as primary swaps them", async () => {
   await open({ ...VOICE_KEYS, listenFallback: "elevenlabs" });
-  expect(choicesOf("listenPrimary").map(([id]) => id)).toEqual(["fish", "elevenlabs", "openrouter"]);
-  expect(choicesOf("listenFallback")).toEqual([["none", false], ["fish", true], ["elevenlabs", false], ["openrouter", false]]);
+  expect(choicesOf("listenPrimary").map(([id]) => id)).toEqual(["fish", "elevenlabs", "openrouter", "phonon"]);
+  expect(choicesOf("listenFallback")).toEqual([["none", false], ["fish", true], ["elevenlabs", false], ["openrouter", false], ["phonon", false]]);
   await says("listenStatus", "Fish Audio reads your summaries. If it fails or hits a limit, ElevenLabs reads the whole summary instead.");
   expect([label("fishSpeechModel"), label("elevenlabsSpeechModel"), label("openrouterSpeechModel")])
     .toEqual(["Fish Audio model (primary)", "ElevenLabs model (fallback)", "OpenRouter model (not used)"]);
@@ -317,6 +317,21 @@ test("any of the three services can be the primary or the fallback, and picking 
   pick("listenFallback", "none");
   await says("listenStatus", "OpenRouter reads your summaries. There is no fallback.");
   expect(chrome.storage.local.data.listenFallback).toBe("none");
+});
+
+test("Phonon needs no key, lists its voices and shows what it made on this PC", async () => {
+  await open({ listenPrimary: "phonon", listenFallback: "none", "speechUsage:phonon": { day: new Date().toDateString(), requests: 4, characters: 4400 } });
+  await says("listenStatus", "Phonon reads your summaries. There is no fallback.");
+  expect($("listenStatus").textContent).not.toContain("key");
+  await says("phononSpeechModelLimits", "No limit, since it runs on this PC. 4 recordings and 4,400 characters today in this browser.");
+  await vi.waitFor(() => expect($("phononVoice").options).toHaveLength(30));
+  expect($("phononVoice").value).toBe("Maeve");
+  expect($("phononVoice").selectedOptions[0].textContent).toBe("Maeve (British, female)");
+  expect(optionsOf("phononSpeechModel")).toEqual([["On this PC", ["phonon-31m-en"]]]);
+  pick("phononVoice", "Easton");
+  expect(chrome.storage.local.data.phononVoice).toBe("Easton");
+  await chrome.storage.local.set({ "speechUsage:phonon": { day: new Date().toDateString(), requests: 5, characters: 5000 } });
+  await says("phononSpeechModelLimits", "5 recordings");
 });
 
 test("chosen voice services without a key are pointed out until one is added", async () => {

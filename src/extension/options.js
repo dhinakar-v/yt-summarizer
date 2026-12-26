@@ -1,4 +1,4 @@
-import { clearLimits, LIMITS, loadSettings, saveSettings, SPEECH, SPEECH_USE, speechChoices } from "./settings.js";
+import { canSpeak, clearLimits, LIMITS, loadSettings, saveSettings, SPEECH, SPEECH_USE, speechChoices } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
 const MIN_CONTEXT = 32000; // leaves out speech, safety and other models that can't hold a transcript
@@ -69,6 +69,20 @@ const PROVIDERS = {
       return voices.map(({ voice_id, name }) => ({ id: voice_id, name }));
     },
   },
+  phonon: { // runs on this PC, so it has no key
+    name: SPEECH.phonon,
+    suffixes: [SPEECH_MODEL],
+    models: async () => ({ "On this PC": ["phonon-31m-en"] }),
+    voices: async () => Object.entries(PHONON_VOICES).flatMap(([kind, names]) => names.map((name) => ({ id: name, name: `${name} (${kind})` }))),
+  },
+};
+
+// Phonon's English voices, apart from its fairy-tale characters. The helper uses a fixed version of the catalog, so they don't change.
+const PHONON_VOICES = {
+  "British, female": ["Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony", "Tilly"],
+  "British, male": ["Alfie", "Hugh", "Edwin", "Spencer", "Toby", "Teddy", "Reuben"],
+  "American, female": ["Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia", "Marlowe", "Brooklyn"],
+  "American, male": ["Easton", "Micah", "Trevor", "Russell", "Preston", "Miles", "Sterling"],
 };
 
 const voicesOf = (model) => model.output_modalities[0].supported_parameters.voice?.values ?? [];
@@ -236,6 +250,11 @@ async function showFishLimits() {
   setStatus("fishSpeechModelLimits", fishKey ? text : "", kind);
 }
 
+async function showPhononUse() {
+  const { today } = await speechUse("phonon");
+  setStatus("phononSpeechModelLimits", `No limit, since it runs on this PC. ${today.text}`);
+}
+
 async function showElevenLabsLimits() {
   const isLatest = startLookup("elevenlabsLimits"), { elevenlabsKey: key } = await loadSettings();
   const show = ({ text, kind }) => setStatus("elevenlabsSpeechModelLimits", text, kind);
@@ -264,7 +283,7 @@ async function showListen() {
     const role = service === first ? "primary" : service === second ? "fallback" : "not used";
     document.querySelector(`label[for=${service}SpeechModel]`).textContent = `${name} model (${role})`;
   }
-  const missing = speechChoices(settings).filter(({ key }) => !key).map(({ service }) => SPEECH[service]);
+  const missing = speechChoices(settings).filter((choice) => !canSpeak(choice)).map(({ service }) => SPEECH[service]);
   const roles = `${SPEECH[first]} reads your summaries. ${second === "none" ? "There is no fallback."
     : `If it fails or hits a limit, ${SPEECH[second]} reads the whole summary instead.`}`;
   setStatus("listenStatus", missing.length ? `${roles} Add a key above for ${missing.join(" and ")}.` : roles, missing.length ? "bad" : "");
@@ -327,6 +346,7 @@ async function setKey(provider, key) {
 const settings = await loadSettings();
 for (const [provider, { name }] of Object.entries(PROVIDERS)) {
   const field = document.querySelector(`.key[data-provider=${provider}]`);
+  if (!field) continue;
   showKey(provider, settings[`${provider}Key`]);
   field.querySelector(".add").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -356,6 +376,7 @@ showGroqLimits();
 showOpenRouterLimits();
 showFishLimits();
 showElevenLabsLimits();
+showPhononUse();
 chrome.storage.onChanged.addListener((changes) => {
   const changed = Object.entries(changes), jobEnded = changed.some(([key, { newValue }]) =>
     key.startsWith("job:") && ["done", "error"].includes(newValue?.status));
@@ -364,6 +385,7 @@ chrome.storage.onChanged.addListener((changes) => {
   if (jobEnded || about("openrouter")) showOpenRouterLimits();
   if (about("fish")) showFishLimits();
   if (about("elevenlabs")) showElevenLabsLimits();
+  if (about("phonon")) showPhononUse();
   if (changed.some(([key]) => /^listen(Primary|Fallback)$|^(fish|elevenlabs|openrouter)Key$/.test(key))) showListen();
   if (changed.some(([key]) => key === "openrouterSpeechModel")) fillVoices("openrouter");
 });

@@ -137,6 +137,12 @@ test("Fish Audio reads first and OpenRouter is the fallback until you choose oth
   expect(asked().speech.map((s) => s.service)).toEqual(["fish", "openrouter"]);
 });
 
+test("Phonon can read without any API key", async () => {
+  await open({ local: { listenPrimary: "phonon", listenFallback: "none" } });
+  await listen();
+  expect(asked().speech).toEqual([{ service: "phonon", model: "phonon-31m-en", voice: "Maeve" }]);
+});
+
 test("without a key for the chosen services it points to settings and asks for nothing", async () => {
   await open({ local: { openrouterKey: "or-key", listenFallback: "elevenlabs" } });
   press("Listen");

@@ -1,5 +1,5 @@
 import { askHelper } from "./helper.js";
-import { loadSettings, recordSpeechUse, saveSettings, SPEECH, speechChoices } from "./settings.js";
+import { canSpeak, loadSettings, recordSpeechUse, saveSettings, SPEECH, speechChoices } from "./settings.js";
 
 // Shows a saved summary, and has the helper turn it into audio when you click Listen.
 const PART_LENGTH = 1200; // characters. Shorter parts show progress sooner, and longer ones use fewer requests.
@@ -248,7 +248,7 @@ function createPlayer(parts) {
   async function prepareAndPlay(isCurrent) {
     const settings = await loadSettings(), choices = speechChoices(settings), wanted = JSON.stringify(choices);
     if (!isCurrent()) return;
-    if (!choices.some(({ key }) => key)) {
+    if (!choices.some(canSpeak)) {
       const names = choices.map(({ service }) => SPEECH[service]).join(" or ");
       return show("problem", `Add ${/^[AEIOU]/.test(names) ? "an" : "a"} ${names} API key in settings to listen.`);
     }

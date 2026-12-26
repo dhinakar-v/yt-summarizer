@@ -21,13 +21,17 @@ const DEFAULTS = {
   elevenlabsVoice: "EXAVITQu4vr4xnSDxMaL", // Sarah
   openrouterSpeechModel: "heygen/heygen-voice-1-turbo:free",
   openrouterVoice: "nadine",
+  phononSpeechModel: "phonon-31m-en",
+  phononVoice: "Maeve",
   listenSpeed: 1,
   listenVolume: 1,
   listenShortcuts: true,
 };
 
 export const loadSettings = () => chrome.storage.local.get(DEFAULTS);
-export const SPEECH = { fish: "Fish Audio", elevenlabs: "ElevenLabs", openrouter: "OpenRouter" };
+export const SPEECH = { fish: "Fish Audio", elevenlabs: "ElevenLabs", openrouter: "OpenRouter", phonon: "Phonon" };
+/** Whether a choice from speechChoices can be used. Phonon runs on this PC, so it has no key. */
+export const canSpeak = ({ service, key }) => service === "phonon" || Boolean(key);
 
 /** The service that reads summaries aloud, then its fallback if there is one, as the helper wants them. */
 export function speechChoices(settings) {

@@ -58,11 +58,11 @@
   <h2>Listen</h2>
   <div class="field">
     <label for="listenPrimary">Primary service</label>
-    <select id="listenPrimary"><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option></select>
+    <select id="listenPrimary"><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option><option value="phonon">Phonon (on this PC)</option></select>
   </div>
   <div class="field">
     <label for="listenFallback">Fallback service</label>
-    <select id="listenFallback"><option value="none">None</option><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option></select>
+    <select id="listenFallback"><option value="none">None</option><option value="fish">Fish Audio</option><option value="elevenlabs">ElevenLabs</option><option value="openrouter">OpenRouter</option><option value="phonon">Phonon (on this PC)</option></select>
     <p class="status" id="listenStatus"></p>
   </div>
   <div class="field"><label for="fishSpeechModel">Fish Audio model</label><select id="fishSpeechModel"></select><p class="status" id="fishSpeechModelStatus"></p><p class="status" id="fishSpeechModelLimits"></p></div>
@@ -71,6 +71,8 @@
   <div class="field"><label for="elevenlabsVoice">ElevenLabs voice</label><select id="elevenlabsVoice"></select><p class="status" id="elevenlabsVoiceStatus"></p></div>
   <div class="field"><label for="openrouterSpeechModel">OpenRouter model</label><select id="openrouterSpeechModel"></select><p class="status" id="openrouterSpeechModelStatus"></p><p class="status" id="openrouterSpeechModelLimits"></p></div>
   <div class="field"><label for="openrouterVoice">OpenRouter voice</label><select id="openrouterVoice"></select><p class="status" id="openrouterVoiceStatus"></p></div>
+  <div class="field"><label for="phononSpeechModel">Phonon model</label><select id="phononSpeechModel"></select><p class="status" id="phononSpeechModelStatus"></p><p class="status" id="phononSpeechModelLimits"></p><p class="status">Needs no key. The first time you listen, it downloads the model, about 65 MB. After that it works offline.</p></div>
+  <div class="field"><label for="phononVoice">Phonon voice</label><select id="phononVoice"></select><p class="status" id="phononVoiceStatus"></p></div>
 </main>
 <script type="module" src="options.js"></script>
 </html>

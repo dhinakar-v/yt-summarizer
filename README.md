@@ -10,7 +10,7 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 - Transcripts from the audio or from YouTube's captions, your choice for each video.
 - Summaries in English, Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati or Punjabi.
 - Groq or OpenRouter as the primary provider for each job, with the other as an automatic fallback.
-- A recording of any English summary in a natural voice from Fish Audio, ElevenLabs or OpenRouter, made when you ask for it.
+- A recording of any English summary in a natural voice from Fish Audio, ElevenLabs, OpenRouter or a model that runs on your PC, made when you ask for it.
 - Your usage and limits under each model in settings, with the time they reset when the provider reports it.
 - The last 50 summaries saved on your PC, so a video isn't summarized again unless you ask.
 - Nothing running in the background. The browser starts the helper when it's needed, and it exits when it's done.
@@ -21,7 +21,7 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs the Python packages for you.
 - [Node.js](https://nodejs.org), which yt-dlp uses to read YouTube pages.
 - An API key from [Groq](https://console.groq.com/keys) or [OpenRouter](https://openrouter.ai/settings/keys). With both, each can be the other's fallback.
-- Optional, to listen to summaries: a key from [Fish Audio](https://fish.audio/app/api-keys) or [ElevenLabs](https://elevenlabs.io/app/settings/api-keys). An OpenRouter key works for this too.
+- Optional, to listen to summaries: a key from [Fish Audio](https://fish.audio/app/api-keys) or [ElevenLabs](https://elevenlabs.io/app/settings/api-keys). An OpenRouter key works for this too, and Phonon needs none.
 
 ## Install
 
@@ -72,7 +72,7 @@ The helper has the summary read in parts, and a bar shows how far it is. Playbac
 
 - Nothing is recorded until you choose **Listen**, and only the primary service is used. If it fails, the fallback reads the whole summary, so the voice doesn't change halfway.
 - It reads the summary, not the transcript. Only English summaries have the button for now.
-- The recordings are kept with the summary, so listening again uses no more of your limit, even if the fallback made them. Another voice, model or service, or summarizing the video again, makes new ones.
+- The recordings are kept with the summary, so listening again uses none of your limit, even if the fallback made them. Another voice, model or service, or summarizing the video again, makes new ones.
 - After a failure, **Try again** only makes the parts that are missing.
 
 | Service | Free use | What settings shows |
@@ -80,6 +80,9 @@ The helper has the summary read in parts, and a bar shows how far it is. Playbac
 | Fish Audio | Its free model, which it offers for testing, prototyping and development under fair use. It publishes no limit. | What this browser recorded today, and any refusal |
 | ElevenLabs | Monthly credits, one per character, for personal use | Credits left, when they reset, and what this browser recorded today |
 | OpenRouter | Its free voice models, which share the free daily requests | Daily requests left, when they reset, and what this browser recorded today |
+| Phonon | No limit and no key, since it runs on your PC | What this browser recorded today |
+
+[Phonon](https://huggingface.co/gradium/phonon-31m-en) is an open English voice model by Gradium, under the Apache 2.0 license. The first time you listen with it, the helper downloads the model, about 65 MB, from Hugging Face, and each voice when you first use it. After that it works offline. On Intel and AMD PCs it needs a processor with AVX2.
 
 The helper checks your ElevenLabs credits first and stops if there are too few. For that, the key needs **Access** to **User** as well as **Text to Speech**.
 
@@ -89,8 +92,8 @@ The helper checks your ElevenLabs credits first and stops if there are too few. 
 - The audio goes to the provider that transcribes it, and the transcript goes to the provider that summarizes it.
 - Groq's last reported limits are kept in your browser profile until you delete the Groq key.
 - How much each voice service recorded today is counted in your browser profile.
-- When you choose **Listen**, the summary goes to the voice service you picked, or to its fallback. Check their terms: free plans may keep what you send or use it to improve their models.
-- Summaries, pages, transcripts and recordings are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them.
+- When you choose **Listen**, the summary goes to the voice service you picked, or to its fallback. Check their terms: free plans may keep what you send or use it to improve their models. Phonon reads the summary on your PC and sends it nowhere.
+- Summaries, pages, transcripts and recordings are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them. Phonon's files are kept in `%USERPROFILE%\.cache\huggingface`.
 - There is no analytics and no server of its own.
 
 ## Change the summary format

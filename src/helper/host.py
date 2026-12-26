@@ -1,13 +1,13 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["yt-dlp[default]", "requests"]
+# dependencies = ["yt-dlp[default]", "requests", "ptts>=0.10.2,<0.11"]
 # ///
 """
 Brave starts this for one job over native messaging; it exits when the job ends.
 
 In:  {type: "summarize", url, language, source: "audio" | "captions", transcript?, settings}
      or {type: "load", id}  or  {type: "page", id}
-     or {type: "speak", id, texts, speech: [{service: "fish" | "elevenlabs" | "openrouter", model, voice, key}, ...]}
+     or {type: "speak", id, texts, speech: [{service: "fish" | "elevenlabs" | "openrouter" | "phonon", model, voice, key?}, ...]}
      settings: {audioPrimary, summaryPrimary: "groq" | "openrouter", and Key, AudioModel, Model for each provider}
 Out: {type: "progress", step, source?} and {type: "limits", model, requests?: {limit, remaining, resetSeconds},
      tokensPerMinute?, retrySeconds?} for each Groq reply, then {type: "done", video, summary, source, transcriber, model, notes} or {type: "error", code, message, video?}
@@ -20,6 +20,7 @@ Out: {type: "progress", step, source?} and {type: "limits", model, requests?: {l
 """
 
 import base64
+import functools
 import hashlib
 import html
 import io
@@ -61,8 +62,11 @@ PROVIDERS = {
     "groq": {"name": "Groq", "url": "https://api.groq.com/openai/v1"},
     "openrouter": {"name": "OpenRouter", "url": "https://openrouter.ai/api/v1"},
 }
-SPEECH = {"fish": "Fish Audio", "elevenlabs": "ElevenLabs", "openrouter": "OpenRouter"}
+SPEECH = {"fish": "Fish Audio", "elevenlabs": "ElevenLabs", "openrouter": "OpenRouter", "phonon": "Phonon"}
 SPEECH_AT_ONCE = 2  # ElevenLabs allows two requests at a time on its free plan
+# Phonon runs on this PC. Fixed versions, so that it works offline once downloaded and never changes by itself.
+PHONON_MODELS = {"phonon-31m-en": "a924866d9e6e2ad91fc3c797d3ef28587f021026"}
+PHONON_VOICES = "hf://gradium/phonon-voices@6eb682034a8b7ddf8b0cc14664975b93f1bcb403"
 MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
 SLICE = 150_000  # characters per message, since the browser accepts 1 MB and JSON can take six bytes for each
 RULES = Path(__file__).with_name("summary_rules.md")
@@ -648,6 +652,8 @@ def speech_refusal(name, reply):
 
 def record(speech, key, text):
     """Ask a speech service to read the text. Returns (audio, file extension)."""
+    if speech["service"] == "phonon":
+        return record_here(speech, text), ".wav"
     import requests  # noqa: PLC0415 - slow to load, see ydl
 
     name = SPEECH[speech["service"]]
@@ -662,6 +668,28 @@ def record(speech, key, text):
     if not r.content or not kind.startswith(("audio/", "application/octet-stream")):
         raise ProviderError("provider", f"{name} sent no audio.")
     return (to_wav(r.content, kind), ".wav") if "pcm" in kind else (r.content, ".mp3")
+
+
+@functools.cache
+def load_phonon(model):
+    import ptts  # noqa: PLC0415 - only needed here
+
+    ptts.set_num_threads(4)  # its default of every core is slower
+    revision = PHONON_MODELS[model]
+    return ptts.TTS(f"hf://gradium/{model}@{revision}", lang="en", quant="q8", voice_catalog=PHONON_VOICES)
+
+
+def record_here(speech, text):
+    """Have Phonon read the text on this PC. It downloads the model and each voice the first time they're used."""
+    try:
+        tts = load_phonon(speech["model"])
+        samples = tts.synth(text, voice=speech["voice"])
+    except OSError as e:
+        advice = "It downloads them the first time, so check your connection and free disk space."
+        raise ProviderError("network", f"Phonon couldn't get its voice files. {advice}") from e
+    except Exception as e:
+        raise ProviderError("provider", f"Phonon couldn't run on this PC. {clean(e)}") from e
+    return to_wav((samples.clip(-1, 1) * 32767).astype("<i2").tobytes(), f"rate={tts.sample_rate}")
 
 
 def to_wav(pcm, kind):
@@ -717,7 +745,8 @@ def make_recordings(speech, texts, folder, send):
     paths, files = zip(*(saved_recording(folder, speech, text) for text in texts), strict=True)
     files, failures = list(files), []
     missing = [i for i, file in enumerate(files) if not file]
-    key = check_key(SPEECH[service], speech["key"]) if missing else ""
+    here = service == "phonon"
+    key = check_key(SPEECH[service], speech["key"]) if missing and not here else ""
     if missing and service == "elevenlabs":
         check_credits(key, sum(len(texts[i]) for i in missing))
 
@@ -733,7 +762,7 @@ def make_recordings(speech, texts, folder, send):
             failures.append(e)
 
     report()
-    with ThreadPoolExecutor(SPEECH_AT_ONCE) as pool:
+    with ThreadPoolExecutor(1 if here else SPEECH_AT_ONCE) as pool:
         jobs = {pool.submit(make, i): i for i in missing}
         for job in as_completed(jobs):  # messages are only sent from this thread, so they can't mix
             i = jobs[job]
@@ -767,11 +796,20 @@ def speak(request, send):
     send({"type": "spoken", "service": choices[len(failures)]["service"], "notes": [str(e) for e in failures]})
 
 
-def exit_when_cancelled():
-    """Brave closes stdin when the panel cancels the job or the browser quits."""
-    while os.read(0, 1024):
+def exit_when_cancelled(pipe):
+    while os.read(pipe, 1024):
         pass
     os._exit(0)
+
+
+def watch_for_cancel():
+    """Brave closes stdin when the panel cancels the job or the browser quits."""
+    pipe = os.dup(0)
+    # Windows holds up a library that looks at stdin while it loads, such as numpy, for as long as a read of it is waiting.
+    empty = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, 0)
+    os.close(empty)
+    threading.Thread(target=exit_when_cancelled, args=(pipe,), daemon=True).start()
 
 
 def main():
@@ -786,7 +824,7 @@ def main():
     size = struct.unpack("=I", sys.stdin.buffer.read(4))[0]
     request = json.loads(sys.stdin.buffer.read(size))
     if request["type"] in {"summarize", "speak"}:
-        threading.Thread(target=exit_when_cancelled, daemon=True).start()
+        watch_for_cancel()
     try:
         if request["type"] == "page":
             send_sliced(send, {"type": "page"}, saved_page(request["id"]).read_text("utf-8"))

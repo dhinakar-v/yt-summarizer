@@ -10,8 +10,10 @@ import sys
 import threading
 import wave
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import requests
 from yt_dlp.utils import DownloadError
@@ -522,6 +524,66 @@ def test_unreadable_elevenlabs_credits_do_not_stop_it(talk, voices, credit):
     assert talk({**SPEAK, "speech": [ELEVEN]})[0][-1]["type"] == "spoken"
 
 
+PHONON = {"service": "phonon", "model": "phonon-31m-en", "voice": "Maeve"}
+
+
+@pytest.fixture
+def phonon(monkeypatch):
+    """A fake of the package that runs the voice model on this PC. Set `error` to have it fail."""
+    fake = SimpleNamespace(loaded=[], read=[], error=None, sample_rate=24000)
+
+    def load(model, **options):
+        if fake.error:
+            raise fake.error
+        fake.loaded.append((model, options))
+        return fake
+
+    def synth(text, voice):
+        fake.read.append((text, voice))
+        return np.array([0, 0.5, -2], dtype="float32")
+
+    fake.synth = synth
+    monkeypatch.setitem(sys.modules, "ptts", SimpleNamespace(TTS=load, set_num_threads=lambda _n: None))
+    host.load_phonon.cache_clear()
+    yield fake
+    host.load_phonon.cache_clear()
+
+
+def test_phonon_reads_on_this_pc_without_a_key_or_a_request(talk, voices, phonon):
+    replies, _ = talk({**SPEAK, "speech": [PHONON]})
+    assert sorted(phonon.read) == [("First part.", "Maeve"), ("Second part.", "Maeve")]
+    assert voices.calls == []
+    [(model, options)] = phonon.loaded  # once for all parts
+    assert model.startswith("hf://gradium/phonon-31m-en@")
+    assert (options["lang"], options["quant"]) == ("en", "q8")
+    with wave.open(io.BytesIO(audio_in(replies)[0])) as w:
+        assert (w.getframerate(), w.getnchannels()) == (24000, 1)
+        assert struct.unpack("<3h", w.readframes(3)) == (0, 16383, -32767)  # too loud a sample is cut off, not wrapped
+    assert {"type": "used", "service": "phonon", "characters": 11} in replies
+    assert replies[-1] == {"type": "spoken", "service": "phonon", "notes": []}
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (OSError("cannot fetch"), "Phonon couldn't get its voice files."),
+        (ImportError("DLL load failed"), "Phonon couldn't run on this PC. DLL load failed"),
+        (RuntimeError("bad shape"), "Phonon couldn't run on this PC. bad shape"),
+    ],
+)
+def test_the_fallback_reads_when_phonon_cannot(talk, voices, phonon, error, message):
+    phonon.error = error
+    replies, _ = talk({**SPEAK, "speech": [PHONON, FISH]})
+    assert replies[-1]["service"] == "fish"
+    assert message in replies[-1]["notes"][0]
+
+
+def test_phonon_takes_over_from_a_service_that_fails(talk, voices, phonon):
+    voices.answer = lambda _text: reply(429, {"message": "slow"})
+    replies, _ = talk({**SPEAK, "speech": [FISH, PHONON]})
+    assert (replies[-1]["service"], len(phonon.read)) == ("phonon", 2)
+
+
 def by_service(voices, **answers):
     """Answer each service differently, told apart by its address."""
     post = requests.post
@@ -643,7 +705,7 @@ def test_helper_exits_when_the_browser_closes_the_pipe(monkeypatch):
     monkeypatch.setattr(host.os, "read", lambda _fd, _size: chunks.pop(0))
     monkeypatch.setattr(host.os, "_exit", leave)
     with pytest.raises(ExitedError, match="0"):
-        host.exit_when_cancelled()
+        host.exit_when_cancelled(0)
     assert chunks == []
 
 
@@ -664,7 +726,7 @@ def unframe(data):
 @pytest.fixture
 def talk(monkeypatch):
     """Run main() on one native message and return (its replies, the exception it raised)."""
-    monkeypatch.setattr(host, "exit_when_cancelled", lambda: None)
+    monkeypatch.setattr(host, "watch_for_cancel", lambda: None)
 
     def talk(message):
         pipe = io.BytesIO()
@@ -702,3 +764,17 @@ def test_the_script_answers_as_a_real_process(tmp_path):
         timeout=60,
     )
     assert unframe(process.stdout) == [{"type": "none"}]
+
+
+def test_a_library_can_load_while_the_helper_waits_for_a_cancel():
+    """On Windows, numpy never finishes loading while another thread is reading the process's own stdin."""
+    code = "import host, time; host.watch_for_cancel(); time.sleep(0.2); import numpy; print('loaded', flush=True); time.sleep(20)"
+    env = {**os.environ, "PYTHONPATH": str(Path(host.__file__).parent)}
+    pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE}
+    with subprocess.Popen([sys.executable, "-c", code], env=env, **pipes) as helper:  # noqa: S603 - fixed code
+        stuck = threading.Timer(15, helper.kill)
+        stuck.start()
+        assert helper.stdout.readline().strip() == b"loaded"
+        helper.stdin.close()  # what Brave does to cancel
+        assert helper.wait(5) == 0
+        stuck.cancel()
