@@ -1,0 +1,29 @@
+/* The Listen button and player bar. Most colors come from the saved page. */
+:root{--on:#fff;--edge:#868c95;--bar:0px}
+@media(prefers-color-scheme:dark){:root{--on:#06251f;--edge:#737a85}}
+html{scroll-padding:16px 0 calc(var(--bar) + 16px)}
+body{padding-bottom:var(--bar)}
+.reading{background:color-mix(in srgb,var(--acc) 12%,transparent);border-radius:3px}
+.listen,.player button{font:inherit;font-size:15px;color:inherit;background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer}
+.listen{margin-top:12px;border-color:var(--acc);color:var(--acc);font-weight:600}
+.listen:hover,.icon:hover{background:color-mix(in srgb,var(--acc) 12%,var(--bg))}
+.listen:focus-visible,.icon:focus-visible,.player :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.icon svg{display:block;width:22px;height:22px;fill:currentColor}
+.player{position:fixed;inset:auto 0 0;max-height:60vh;overflow:auto;box-sizing:border-box;padding:10px max(20px,calc(50% - 340px));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -2px 12px #0002;font-size:15px;line-height:1.4}
+.controls,.options,.options label{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.options{gap:8px 24px;margin-top:8px}
+.options label{flex-wrap:nowrap;min-width:0;white-space:nowrap}
+.player .icon{padding:6px}
+.player .icon[aria-label=Play],.player .icon[aria-label=Pause]{background:var(--acc);border-color:var(--acc);color:var(--on);padding:8px}
+.player button:disabled{opacity:.45;cursor:default}
+.player input{accent-color:var(--acc);margin:0}
+.player input[type=range]{width:120px;min-width:60px}
+.player output{min-width:3em;font-variant-numeric:tabular-nums}
+.player p{margin:0}.player [role=status]:not(:empty)+*,.player .options{margin-top:8px}
+.position{flex:1 1 140px;display:flex}.player .position input{width:100%}
+.time{white-space:nowrap;color:var(--mut);font-variant-numeric:tabular-nums}
+.player progress{flex:1 1 140px;accent-color:var(--acc)}
+.player .note{margin-top:8px;color:var(--mut);font-size:14px}.player .note button{border:0;padding:0;background:none;color:var(--acc);text-decoration:underline;font-size:inherit}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[hidden]{display:none!important}
+@media(forced-colors:active){.reading{outline:2px solid}}

@@ -106,15 +106,6 @@ test("restoring without a helper leaves nothing behind", async () => {
   expect(job()).toBeUndefined();
 });
 
-test("opening the full page reports what went wrong", () => {
-  const answers = [{ type: "opened" }, { type: "error", message: "No page" }, undefined];
-  chrome.runtime.sendNativeMessage.mockImplementation((_host, _message, callback) => callback(answers.shift()));
-  expect(tell({ type: "open" })).toHaveBeenCalledWith(undefined);
-  expect(tell({ type: "open" })).toHaveBeenCalledWith("No page");
-  chrome.runtime.lastError = { message: "Access forbidden" };
-  expect(tell({ type: "open" })).toHaveBeenCalledWith(expect.stringContaining("isn't installed"));
-});
-
 test("unknown messages are ignored", () => {
   expect(tell({ type: "other" })).not.toHaveBeenCalled();
 });

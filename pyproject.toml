@@ -5,7 +5,7 @@ name = "yt-summarize"
 version = "0"
 requires-python = ">=3.11"
 # Keep in step with the block at the top of src/helper/host.py, which is what users install from.
-dependencies = ["yt-dlp[default]", "requests"]
+dependencies = ["yt-dlp[default]", "requests", "ptts>=0.10.2,<0.11"]
 
 [dependency-groups]
 dev = ["black", "pip-audit", "pytest", "pytest-cov", "ruff"]
