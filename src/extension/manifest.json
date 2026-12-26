@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YT Summarize",
-  "version": "2.3.0",
+  "version": "0.1.1",
   "description": "Summarizes the YouTube video you're watching with Groq or OpenRouter.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnUAdRBCfV42g6VVOlp+pDHxmG63XCDfOUsczRHuYRGy9pQa/2DVGzaESOH/w/7BIVCJFdEulf22h9nWoMGTHMg09L9lTovpSrKJxFWdyinGa5vIWalmU8aTP5K/k9Sqk4QIYU488VIJ6sdWLyYMVoXY/8BeLSJV5Y5EvYasTSLk2ViVhQpLSaiP7SZPrhdkD8/3AnG/Wfz5OOLjFQJP3q77ZC69FtlXBxnvSJI63rlEhua1qL8C5XeS0jiYrbhrigggXq6KiT0R+/Beba/09BKat19dxwkhOr40TErJIcQFNLoz/LNiEleawKnX47csNsb8J8b8NvgSU87hKmsWqCQIDAQAB",
   "minimum_chrome_version": "116",
