@@ -47,11 +47,21 @@ To run from a clone of this repository instead, do the same steps inside its `sr
 
 The panel says when a fallback was used, and why. Free models have their own rate limits, and free OpenRouter models can be busy.
 
+## Read a summary aloud
+
+Choose **Listen** at the top of a summary's full page. A bar opens with play, pause and skip buttons, the voice and the speed. Pitch, volume, keyboard shortcuts and a reset are under **More options**. To start somewhere else, point at a heading or point and choose the play button beside it.
+
+- It reads the summary, not the transcript, and marks each sentence as it goes.
+- Only voices installed on your PC are listed, and only those for the summary's language. To add one, open **Settings > Time & language > Speech** in Windows and look under **Manage voices**. Windows doesn't have a voice for every language.
+- Your choices are saved in the browser that opens the page.
+- Pages saved before this feature don't have the button. Summarize the video again to add it.
+
 ## Privacy
 
 - API keys are stored unencrypted in your browser profile, and each is sent only to its own provider.
 - The audio goes to the provider that transcribes it, and the transcript goes to the provider that summarizes it.
 - Summaries, pages and transcripts are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them.
+- Reading aloud uses voices on your PC, so the text isn't sent anywhere.
 - There is no analytics and no server of its own.
 
 ## Change the summary format
@@ -82,6 +92,7 @@ npm run check    # everything CI checks
 | `src/extension/` | The side panel, settings page and background script |
 | `src/helper/host.py` | The native messaging helper: download, transcribe, summarize, save |
 | `src/helper/summary_rules.md` | The summary format |
+| `src/helper/reader.js`, `reader.css` | The reader that `host.py` embeds in each full page |
 | `src/install.ps1` | Registers the helper with Brave |
 | `tests/python/`, `tests/js/` | Unit tests. Each side must keep at least 90% coverage. |
 | `scripts/build.py` | Packages `src/` into `dist/`, which git ignores |

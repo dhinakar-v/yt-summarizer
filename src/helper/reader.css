@@ -1,0 +1,34 @@
+/* The Listen button and reader bar. The colors come from the page. */
+:root{--on:#fff;--edge:#868c95;--bar:0px}
+@media(prefers-color-scheme:dark){:root{--on:#06251f;--edge:#737a85}}
+html{scroll-padding:16px 0 calc(var(--bar) + 16px)}
+body{padding-bottom:var(--bar)}
+.reading{background:color-mix(in srgb,var(--acc) 20%,transparent);border-radius:3px}
+.listen,.reader button,.reader select{font:inherit;font-size:15px;color:inherit;background:var(--bg);border:1px solid var(--edge);border-radius:7px;padding:6px 12px;cursor:pointer}
+.listen{margin-top:12px;border-color:var(--acc);color:var(--acc);font-weight:600}
+.listen:hover,.icon:hover{background:color-mix(in srgb,var(--acc) 12%,var(--bg))}
+.listen:focus-visible,.icon:focus-visible,.reader :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.icon svg{display:block;width:22px;height:22px;fill:currentColor}
+.line{position:relative;padding-right:32px}
+.from-here{position:absolute;right:0;top:2px;padding:2px;border:0;border-radius:5px;background:none;color:var(--acc);cursor:pointer;opacity:0}
+.from-here svg{width:20px;height:20px}
+.line:hover>.from-here,.from-here:focus-visible{opacity:1}
+@media(hover:none){.from-here{opacity:1}}
+.reader{position:fixed;inset:auto 0 0;max-height:60vh;overflow:auto;box-sizing:border-box;padding:10px max(20px,calc(50% - 340px));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -2px 12px #0002;font-size:15px;line-height:1.4}
+.reader[hidden]{display:none}
+.controls,.options,.options label{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.options{gap:8px 24px;margin-top:8px}
+.options label{flex-wrap:nowrap;min-width:0;white-space:nowrap}
+.options select{min-width:0;max-width:280px;text-overflow:ellipsis}
+.reader .icon{padding:6px}
+.reader .icon[aria-label=Play],.reader .icon[aria-label=Pause]{background:var(--acc);border-color:var(--acc);color:var(--on);padding:8px}
+.reader button:disabled{opacity:.45;cursor:default}
+.reader input{accent-color:var(--acc);margin:0}
+.reader input[type=range]{width:120px;min-width:60px}
+.reader output{min-width:3em;font-variant-numeric:tabular-nums}
+.reader p{margin:0}.reader [role=status]:not(:empty){margin-top:8px}
+.progress{flex:1;white-space:nowrap;text-align:right;color:var(--mut);font-variant-numeric:tabular-nums}
+.reader details{margin-top:8px;border:0;padding:0}.reader summary{width:fit-content;font-weight:400;color:var(--acc)}
+.keys{color:var(--mut)}.reader .keys{margin-top:8px}
+@media(max-width:560px){.controls{gap:4px}.controls [aria-label="Close reader"]{margin-left:auto}.progress{order:1;flex-basis:100%;text-align:left}}
+@media(forced-colors:active){.reading{outline:2px solid}}

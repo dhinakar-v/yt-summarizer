@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -67,8 +68,36 @@ def test_page_escapes_text_from_the_video():
         bad,
         bad,
     )
-    assert "<script" not in page
+    assert "alert(1)" in page
+    assert bad not in page
+    assert page.count("<script") == 1  # the reader's own
     assert "watch?v=jNQXAC9IVRw&amp;t=4s" in page
+
+
+def test_page_carries_the_reader_and_matches_the_sample_the_reader_tests_use():
+    page = render(
+        {"id": "jNQXAC9IVRw", "title": "Me at the zoo", "channel": "jawed", "duration": 19},
+        [{"t": 0, "text": "All right, so here we are."}],
+        {
+            "tldr": "Jawed visits the zoo. He likes elephants.",
+            "takeaways": [{"text": "Trunks are long.", "t": 5}, {"text": "That is cool.", "t": None}],
+            "sections": [
+                {"title": "The elephants", "t": 4, "points": ["They stand behind him. He points at them."]},
+                {"title": "The ending", "t": 17, "points": ["He has little more to say."]},
+            ],
+        },
+        "English",
+        "captions",
+        "",
+        "a-model",
+    )
+    helper = Path(host.__file__).parent
+    script, style = ((helper / name).read_text("utf-8") for name in ("reader.js", "reader.css"))
+    assert script in page
+    assert style in page
+    assert "</script" not in script
+    sample = Path(__file__).parents[1] / "js" / "summary.html"
+    assert page.replace(script, "").replace(style, "") == sample.read_text("utf-8")
 
 
 def track(name):
