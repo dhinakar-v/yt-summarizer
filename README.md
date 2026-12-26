@@ -10,6 +10,7 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 - Transcripts from the audio or from YouTube's captions, your choice for each video.
 - Summaries in English, Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati or Punjabi.
 - Groq or OpenRouter as the primary provider for each job, with the other as an automatic fallback.
+- Your usage and limits under each model in settings, with the time they reset.
 - The last 50 summaries saved on your PC, so a video isn't summarized again unless you ask.
 - Nothing running in the background. The browser starts the helper when it's needed, and it exits when it's done.
 
@@ -32,6 +33,8 @@ YT Summarize is a Brave extension with a small local helper for Windows. It uses
 3. Open `brave://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose the `extension` folder.
 4. Select the extension's toolbar icon on a YouTube video, then **Add an API key**.
 
+After updating the files, select **Reload** on the extension's card on `brave://extensions`. The helper updates by itself, and the two have to match.
+
 If you move the folder, run `install.ps1` again and load the extension from its new location.
 
 To run from a clone of this repository instead, do the same steps inside its `src` folder.
@@ -47,6 +50,17 @@ To run from a clone of this repository instead, do the same steps inside its `sr
 
 The panel says when a fallback was used, and why. Free models have their own rate limits, and free OpenRouter models can be busy.
 
+## Usage and limits
+
+Settings shows a line under each model whose provider has a key:
+
+| Provider | What it shows | Where it comes from |
+|---|---|---|
+| Groq | Daily requests left, when they reset, and the tokens per minute limit. After a refusal, when to try again. | Groq's last reply to a job, so there's nothing to show until the first one, and use by other apps since then isn't counted. |
+| OpenRouter | For a free model, daily requests left and when they reset. For a paid one, what the key spent, and what's left of its cap if it has one. | Looked up when settings opens and after each job. This doesn't use up any requests. |
+
+Groq doesn't report every limit, such as audio seconds per day. Its [limits page](https://console.groq.com/settings/limits) lists them all.
+
 ## Read a summary aloud
 
 Choose **Listen** at the top of a summary's full page. A bar opens with play, pause and skip buttons, the voice and the speed. Pitch, volume, keyboard shortcuts and a reset are under **More options**. To start somewhere else, point at a heading or point and choose the play button beside it.
@@ -60,6 +74,7 @@ Choose **Listen** at the top of a summary's full page. A bar opens with play, pa
 
 - API keys are stored unencrypted in your browser profile, and each is sent only to its own provider.
 - The audio goes to the provider that transcribes it, and the transcript goes to the provider that summarizes it.
+- Groq's last reported limits are kept in your browser profile until you delete the Groq key.
 - Summaries, pages and transcripts are kept in `%TEMP%\yt-summarize`. Clearing the temp folder removes them.
 - Reading aloud uses voices on your PC, so the text isn't sent anywhere.
 - There is no analytics and no server of its own.

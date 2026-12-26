@@ -1,4 +1,4 @@
-import { loadSettings } from "./settings.js";
+import { loadSettings, saveLimits } from "./settings.js";
 
 // One Job per video, stored in session storage under "job:<videoId>". The helper also keeps finished ones in the
 // Windows temp folder, and `restore` brings them back after a restart. The panel only reads jobs; this file writes them.
@@ -54,6 +54,10 @@ async function start(id, request) {
   port.onMessage.addListener(({ type, ...rest }) => {
     if (finished) return;
     if (type === "progress") save(id, { ...working, ...rest });
+    else if (type === "limits") {
+      const { model, ...limits } = rest;
+      saveLimits(model, limits);
+    }
     else finish({ status: type, ...rest });
   });
   port.onDisconnect.addListener(() =>

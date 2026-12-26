@@ -8,12 +8,14 @@ Brave starts this for one job over native messaging; it exits when the job ends.
 In:  {type: "summarize", url, language, source: "audio" | "captions", transcript?, settings}
      or {type: "open", id}  or  {type: "load", id}
      settings: {audioPrimary, summaryPrimary: "groq" | "openrouter", and Key, AudioModel, Model for each provider}
-Out: {type: "progress", step, source?}, then {type: "done", video, summary, source, transcriber, model, notes} or {type: "error", code, message, video?}
+Out: {type: "progress", step, source?} and {type: "limits", model, requests?: {limit, remaining, resetSeconds},
+     tokensPerMinute?, retrySeconds?} for each Groq reply, then {type: "done", video, summary, source, transcriber, model, notes} or {type: "error", code, message, video?}
      "open" answers {type: "opened"}. "load" answers the saved {type: "done", request, ...} or {type: "none"}.
 """
 
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -204,7 +206,34 @@ def with_fallback(primary, attempt):
     raise ProviderError("bad_key" if codes & {"no_key", "bad_key"} else "providers", " ".join(map(str, failures)))
 
 
-def post(provider, path, settings, **request):
+def whole(text):
+    return int(text) if text and text.isdecimal() else None
+
+
+def seconds(duration):
+    """Read a Groq reset time such as "2m59.56s", rounded up."""
+    m = re.fullmatch(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?", duration or "")
+    if not m or not m[0]:
+        return None
+    return math.ceil(sum(float(n or 0) * unit for n, unit in zip(m.groups(), (86400, 3600, 60, 1, 0.001), strict=True)))
+
+
+def read_limits(headers):
+    """Groq reports requests per day and tokens per minute, and only in reply headers. Leaves out what it can't read."""
+    requests = {
+        "limit": whole(headers.get("x-ratelimit-limit-requests")),
+        "remaining": whole(headers.get("x-ratelimit-remaining-requests")),
+        "resetSeconds": seconds(headers.get("x-ratelimit-reset-requests")),
+    }
+    limits = {
+        "requests": None if None in requests.values() else requests,
+        "tokensPerMinute": whole(headers.get("x-ratelimit-limit-tokens")),
+        "retrySeconds": whole(headers.get("retry-after")),
+    }
+    return {name: value for name, value in limits.items() if value is not None}
+
+
+def post(provider, path, settings, send, **request):
     """Call a provider, turning each failure into a message the user can act on."""
     import requests  # noqa: PLC0415 - slow to load, see ydl
 
@@ -221,6 +250,9 @@ def post(provider, path, settings, **request):
         body = {}
     except requests.RequestException as e:
         raise ProviderError("network", f"{name} didn't reply.") from e
+    # A reply without limits is still reported, so settings can tell "never used" from "Groq doesn't say".
+    if provider == "groq" and ((limits := read_limits(r.headers)) or r.ok):
+        send({"type": "limits", "model": (request.get("json") or request["data"])["model"], **limits})
     error = body.get("error")
     if r.ok and body and not error:
         return body
@@ -262,7 +294,7 @@ def download_audio(video, folder):
     return audio
 
 
-def transcribe(provider, settings, audio):
+def transcribe(provider, settings, audio, send):
     """Returns (segments, transcriber label)."""
     model = settings[f"{provider}AudioModel"]
 
@@ -272,6 +304,7 @@ def transcribe(provider, settings, audio):
                 provider,
                 "/audio/transcriptions",
                 settings,
+                send,
                 files={"file": (audio.name, f)},
                 data={"model": model, **options},
             )
@@ -343,14 +376,14 @@ def summary_messages(video, segments, language):
     ]
 
 
-def write_summary(provider, settings, video, messages):
+def write_summary(provider, settings, video, messages, send):
     """Returns (summary, model label)."""
     request = {"model": settings[f"{provider}Model"], "messages": messages, "temperature": 0.3}
     if provider == "groq" and request["model"].startswith("openai/gpt-oss"):
         request["reasoning_effort"] = "low"  # reasoning counts against Groq's small per-minute token limit
     strict = {"type": "json_schema", "json_schema": {"name": "summary", "strict": True, "schema": SUMMARY_SCHEMA}}
     try:
-        body = post(provider, "/chat/completions", settings, json={**request, "response_format": strict})
+        body = post(provider, "/chat/completions", settings, send, json={**request, "response_format": strict})
     except ProviderError as e:
         if e.code != "bad_request":
             raise
@@ -358,6 +391,7 @@ def write_summary(provider, settings, video, messages):
             provider,
             "/chat/completions",
             settings,
+            send,
             json={**request, "response_format": {"type": "json_object"}},
         )
     summary = parse_summary(body["choices"][0]["message"].get("content") or "", video["duration"])
@@ -428,7 +462,7 @@ def transcribe_audio(video, settings, send):
     with tempfile.TemporaryDirectory() as folder:
         audio = download_audio(video, folder)
         send({"type": "progress", "step": 1, "source": "audio"})
-        return with_fallback(settings["audioPrimary"], lambda p: transcribe(p, settings, audio))
+        return with_fallback(settings["audioPrimary"], lambda p: transcribe(p, settings, audio, send))
 
 
 def get_transcript(video, captions, wanted, settings, send):
@@ -487,7 +521,7 @@ def run_job(request, send):
     messages = summary_messages(video, segments, language)
     (summary, model), more = with_fallback(
         settings["summaryPrimary"],
-        lambda p: write_summary(p, settings, video, messages),
+        lambda p: write_summary(p, settings, video, messages, send),
     )
     (OUT / f"{vid}.html").write_text(render(video, segments, summary, language, source, transcriber, model), "utf-8")
     result = {

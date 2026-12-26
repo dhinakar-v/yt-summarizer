@@ -1,4 +1,4 @@
-import { loadSettings, saveSettings } from "./settings.js";
+import { clearLimits, LIMITS, loadSettings, saveSettings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
 const MIN_CONTEXT = 32000; // leaves out speech, safety and other models that can't hold a transcript
@@ -69,6 +69,75 @@ async function fillModels(provider, suffix) {
   }
 }
 
+const count = (n) => n.toLocaleString();
+const clock = (time, zone) => new Date(time).toLocaleString([],
+  { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h12", timeZoneName: zone });
+const resetTime = (time) => clock(time, "shortOffset"); // such as "27 Dec, 5:30 am GMT+5:30"
+
+// Both providers' daily requests read the same way.
+const requestsLeft = ({ remaining, limit }, resets, note = "") =>
+  `${count(remaining)} of ${count(limit)} daily requests left${note}. Resets ${resetTime(resets)}.`;
+
+function groqLimits(suffix, limits) {
+  if (!limits) return { text: `Limits show here after Groq's next ${suffix === "AudioModel" ? "transcription" : "summary"}.` };
+  const { at, requests, tokensPerMinute, retrySeconds = 0 } = limits, parts = [], now = Date.now();
+  const retry = at + retrySeconds * 1000, resets = at + (requests?.resetSeconds ?? 0) * 1000;
+  if (retry > now) parts.push(`Limit reached. Try again after ${resetTime(retry)}.`);
+  if (requests) parts.push(resets > now ? requestsLeft(requests, resets)
+    : `Limit of ${count(requests.limit)} daily requests. Last reset ${resetTime(resets)}.`);
+  if (tokensPerMinute) parts.push(`${count(tokensPerMinute)} tokens per minute.`);
+  if (requests && resets > now) parts.push(`Last checked ${clock(at)}.`);
+  const usedUp = retry > now || (requests?.remaining === 0 && resets > now);
+  return { text: parts.join(" "), kind: usedUp ? "bad" : "", link: !requests };
+}
+
+async function showGroqLimits() {
+  const settings = await loadSettings();
+  for (const suffix of suffixes) {
+    if (!settings.groqKey) {
+      setStatus(`groq${suffix}Limits`, "");
+      continue;
+    }
+    const id = LIMITS + settings[`groq${suffix}`];
+    const { text, kind, link } = groqLimits(suffix, (await chrome.storage.local.get(id))[id]);
+    setStatus(`groq${suffix}Limits`, text, kind);
+    if (link) $(`groq${suffix}Limits`).append(text && " ", Object.assign(document.createElement("a"),
+      { href: "https://console.groq.com/settings/limits", target: "_blank", textContent: "See this model's limits on Groq" }));
+  }
+}
+
+const dollars = (n) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+
+function openrouterLimits(model, { free_model_daily_requests: free, usage_daily, usage_monthly, limit, limit_remaining, limit_reset }) {
+  if (/[:/]free$/.test(model)) {
+    if (!free) return { text: "OpenRouter doesn't report a free request limit for this key." };
+    return { text: requestsLeft(free, new Date().setUTCHours(24, 0, 0, 0), ", shared by all free models"),
+      kind: free.remaining > 0 ? "" : "bad" };
+  }
+  const spent = `This key spent ${dollars(usage_daily)} today and ${dollars(usage_monthly)} this month.`;
+  if (limit === null) return { text: spent };
+  return { text: `${spent} ${dollars(limit_remaining)} left of its ${dollars(limit)} ${limit_reset ? `${limit_reset} ` : ""}cap.`,
+    kind: limit_remaining > 0 ? "" : "bad" };
+}
+
+async function showOpenRouterLimits() {
+  const { openrouterKey: key } = await loadSettings();
+  const show = (suffix, { text, kind }) => setStatus(`openrouter${suffix}Limits`, text, kind);
+  if (!key) return suffixes.forEach((suffix) => show(suffix, { text: "" }));
+  let lines;
+  try {
+    const { data } = await getJson(PROVIDERS.openrouter.testUrl, key);
+    const settings = await loadSettings();
+    lines = suffixes.map((suffix) => openrouterLimits(settings[`openrouter${suffix}`], data));
+  } catch (e) {
+    const text = rejected(e) ? "OpenRouter rejected the saved key, so your usage can't be shown."
+      : "Couldn't load your usage from OpenRouter. Reload this page to try again.";
+    lines = suffixes.map(() => ({ text, kind: "bad" }));
+  }
+  if ((await loadSettings()).openrouterKey !== key) return; // the key changed meanwhile, and that started a newer lookup
+  suffixes.forEach((suffix, i) => show(suffix, lines[i]));
+}
+
 async function showFallback(job) {
   const settings = await loadSettings(), first = $(`${job}Primary`).value, second = first === "groq" ? "openrouter" : "groq";
   const [main, other] = [first, second].map((p) => PROVIDERS[p].name);
@@ -110,6 +179,7 @@ function showKey(provider, key) {
 
 async function setKey(provider, key) {
   await saveSettings({ [`${provider}Key`]: key });
+  if (provider === "groq" && !key) await clearLimits();
   showKey(provider, key);
   if (PROVIDERS[provider].needsKeyToList) suffixes.forEach((suffix) => fillModels(provider, suffix));
   Object.keys(JOBS).forEach(showFallback);
@@ -141,4 +211,12 @@ for (const job of Object.keys(JOBS)) {
   showFallback(job);
 }
 for (const select of document.querySelectorAll("select")) select.addEventListener("change", () => saveSettings({ [select.id]: select.value }));
+showGroqLimits();
+showOpenRouterLimits();
+chrome.storage.onChanged.addListener((changes) => {
+  const changed = Object.entries(changes), jobEnded = changed.some(([key, { newValue }]) =>
+    key.startsWith("job:") && ["done", "error"].includes(newValue?.status));
+  if (changed.some(([key]) => key.startsWith("groq"))) showGroqLimits();
+  if (jobEnded || changed.some(([key]) => key.startsWith("openrouter"))) showOpenRouterLimits();
+});
 await Promise.all(Object.keys(PROVIDERS).flatMap((provider) => suffixes.map((suffix) => fillModels(provider, suffix))));
